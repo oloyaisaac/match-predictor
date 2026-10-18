@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Match Predictor</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --border:#2d3645;
+    --text:#e6edf3; --muted:#8b98a8; --green:#3fb950; --yellow:#d29922;
+    --blue:#58a6ff; --purple:#bc8cff;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.5;}
+  .wrap{max-width:1100px; margin:0 auto;}
+  h1{font-size:1.6rem; margin-bottom:4px;}
+  .sub{color:var(--muted); margin-bottom:24px; font-size:.95rem;}
+  .grid{display:grid; grid-template-columns:1fr 1fr; gap:18px;}
+  @media(max-width:860px){.grid{grid-template-columns:1fr;}}
+  .card{background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px;}
+  .card h2{font-size:1.05rem; margin-bottom:14px; display:flex; align-items:center; gap:8px;}
+  .badge{font-size:.7rem; padding:2px 8px; border-radius:20px; font-weight:600;}
+  .badge.home{background:#1f3d2b; color:var(--green);}
+  .badge.away{background:#3d2b1f; color:var(--yellow);}
+  label{display:block; font-size:.8rem; color:var(--muted); margin:10px 0 3px;}
+  .hint{font-size:.7rem; color:var(--muted); opacity:.8;}
+  input[type=number], input[type=text]{width:100%; background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 10px; font-size:.95rem;}
+  input:focus{outline:none; border-color:var(--blue);}
+  .row{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+  .note{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 14px; font-size:.82rem; color:var(--muted); margin-bottom:18px;}
+  .note b{color:var(--green);}
+  .results{margin-top:18px;}
+  .prob-bars{display:flex; height:46px; border-radius:10px; overflow:hidden; margin:14px 0 6px; font-weight:700; font-size:.95rem;}
+  .prob-bars div{display:flex; align-items:center; justify-content:center; min-width:40px; transition:width .4s;}
+  .pb-home{background:#1f6f3f;}
+  .pb-draw{background:#5c5330;}
+  .pb-away{background:#8a5a1f;}
+  .prob-labels{display:flex; justify-content:space-between; color:var(--muted); font-size:.8rem; margin-bottom:12px;}
+  .stat-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:14px;}
+  @media(max-width:600px){.stat-grid{grid-template-columns:repeat(2,1fr);}}
+  .stat{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 12px; text-align:center;}
+  .stat .v{font-size:1.25rem; font-weight:700;}
+  .stat .l{font-size:.72rem; color:var(--muted); margin-top:2px;}
+  .stat .odds{font-size:.72rem; color:var(--purple); margin-top:2px;}
+  table.matrix{border-collapse:collapse; margin-top:12px; width:100%;}
+  table.matrix td, table.matrix th{border:1px solid var(--border); text-align:center; padding:5px 2px; font-size:.72rem;}
+  table.matrix th{background:var(--panel2); color:var(--muted); font-weight:600;}
+  .scorelist{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;}
+  .scorechip{background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:6px 12px; font-size:.85rem;}
+  .scorechip b{color:var(--blue);}
+  .lambda-box{display:flex; gap:12px; margin-top:12px;}
+  .lambda{flex:1; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:12px; text-align:center;}
+  .lambda .v{font-size:1.6rem; font-weight:700;}
+  .lambda .l{font-size:.75rem; color:var(--muted);}
+  details{margin-top:20px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px;}
+  summary{cursor:pointer; font-weight:600; font-size:.95rem;}
+  details p, details li{font-size:.88rem; color:var(--muted); margin-top:8px;}
+  details b{color:var(--text);}
+  details ul{margin-left:20px;}
+  .footer-note{margin-top:16px; font-size:.78rem; color:var(--muted); text-align:center;}
+  .reset{margin-top:14px; background:var(--panel2); color:var(--blue); border:1px solid var(--border); border-radius:8px; padding:8px 16px; cursor:pointer; font-size:.85rem;}
+  .reset:hover{border-color:var(--blue);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⚽ Match Predictor</h1>
+  <p class="sub">Enter 5 numbers per team from Sofascore → get win/draw/loss probabilities, likely scores, Over/Under and BTTS.</p>
+
+  <div class="note">
+    🏟️ <b>Home advantage is automatic.</b> The team on the left is the HOME team — it gets the standard boost (home teams score ~12% more, based on decades of football history). You don't need to enter anything for it.
+  </div>
+
+  <div class="grid">
+    <!-- HOME TEAM -->
+    <div class="card">
+      <h2><span class="badge home">HOME</span> <input type="text" id="h_name" value="Mantova" style="width:auto;flex:1;"></h2>
+      <div class="row">
+        <div>
+          <label>xG per match <span class="hint">(team header)</span></label>
+          <input type="number" id="h_xg" step="0.01" value="1.48">
+        </div>
+        <div>
+          <label>xGOT per match <span class="hint">(team header)</span></label>
+          <input type="number" id="h_xgot" step="0.01" value="1.46">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>xA per match <span class="hint">(passing view)</span></label>
+          <input type="number" id="h_xa" step="0.01" value="1.03">
+        </div>
+        <div>
+          <label>Goals prevented <span class="hint">(goalkeeper view)</span></label>
+          <input type="number" id="h_gp" step="0.01" value="0.85">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Duels won <span class="hint">(defending view)</span></label>
+          <input type="number" id="h_dw" step="0.1" value="51.0">
+        </div>
+      </div>
+    </div>
+
+    <!-- AWAY TEAM -->
+    <div class="card">
+      <h2><span class="badge away">AWAY</span> <input type="text" id="a_name" value="Palermo" style="width:auto;flex:1;"></h2>
+      <div class="row">
+        <div>
+          <label>xG per match <span class="hint">(team header)</span></label>
+          <input type="number" id="a_xg" step="0.01" value="2.16">
+        </div>
+        <div>
+          <label>xGOT per match <span class="hint">(team header)</span></label>
+          <input type="number" id="a_xgot" step="0.01" value="2.16">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>xA per match <span class="hint">(passing view)</span></label>
+          <input type="number" id="a_xa" step="0.01" value="1.53">
+        </div>
+        <div>
+          <label>Goals prevented <span class="hint">(goalkeeper view)</span></label>
+          <input type="number" id="a_gp" step="0.01" value="2.17">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Duels won <span class="hint">(defending view)</span></label>
+          <input type="number" id="a_dw" step="0.1" value="45.2">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <button class="reset" onclick="resetDefaults()">↺ Reset to Mantova vs Palermo example</button>
+
+  <!-- RESULTS -->
+  <div class="card results">
+    <h2>📊 Prediction</h2>
+    <div class="lambda-box">
+      <div class="lambda"><div class="v" id="lam_h">–</div><div class="l" id="lam_h_l">Home expected goals</div></div>
+      <div class="lambda"><div class="v" id="lam_a">–</div><div class="l" id="lam_a_l">Away expected goals</div></div>
+    </div>
+
+    <div class="prob-bars">
+      <div class="pb-home" id="bar_h">–</div>
+      <div class="pb-draw" id="bar_d">–</div>
+      <div class="pb-away" id="bar_a">–</div>
+    </div>
+    <div class="prob-labels">
+      <span id="lbl_h">Home win</span><span>Draw</span><span id="lbl_a">Away win</span>
+    </div>
+
+    <div class="stat-grid">
+      <div class="stat"><div class="v" id="st_1x">–</div><div class="l">1X (home or draw)</div><div class="odds" id="od_1x"></div></div>
+      <div class="stat"><div class="v" id="st_x2">–</div><div class="l">X2 (away or draw)</div><div class="odds" id="od_x2"></div></div>
+      <div class="stat"><div class="v" id="st_12">–</div><div class="l">12 (no draw)</div><div class="odds" id="od_12"></div></div>
+      <div class="stat"><div class="v" id="st_o25">–</div><div class="l">Over 2.5 goals</div><div class="odds" id="od_o25"></div></div>
+      <div class="stat"><div class="v" id="st_u25">–</div><div class="l">Under 2.5 goals</div><div class="odds" id="od_u25"></div></div>
+      <div class="stat"><div class="v" id="st_btts">–</div><div class="l">Both teams to score</div><div class="odds" id="od_btts"></div></div>
+    </div>
+
+    <h2 style="margin-top:22px;">🎯 Most likely scorelines</h2>
+    <div class="scorelist" id="scorelist"></div>
+
+    <h2 style="margin-top:22px;">🔢 Score probability matrix (%)</h2>
+    <div style="overflow-x:auto;"><table class="matrix" id="matrix"></table></div>
+  </div>
+
+  <details open>
+    <summary>📖 Where to find each number on Sofascore + how the model thinks</summary>
+    <p><b>Where to get the 5 inputs</b> (open the match → Lineups tab → switch the stat view with the dropdown):</p>
+    <ul>
+      <li><b>xG & xGOT</b> — shown next to each team name at the top of the lineup (e.g. "Mantova 7.50 | xG 1.48 · xGOT 1.46").</li>
+      <li><b>xA</b> — switch to the passing view; it shows next to the team name (e.g. "xA 1.03 · Accurate passes 339.5"). Enter the xA.</li>
+      <li><b>Goals prevented</b> — switch to the goalkeeper view (e.g. "Goals prevented 0.85 · Saves 2.5"). Enter goals prevented.</li>
+      <li><b>Duels won</b> — switch to the defending view (e.g. "Def. contributions 63.2 · Duels won 51.0"). Enter duels won.</li>
+    </ul>
+    <p><b>How the model thinks</b> — in plain words:</p>
+    <ul>
+      <li><b>Attack:</b> xG, xGOT and xA together say how many goals a team "should" score per game.</li>
+      <li><b>Opponent's goalkeeper:</b> a keeper with high Goals Prevented steals goals from you. Fortin's 2.17 cuts Mantova's scoring by roughly 17%.</li>
+      <li><b>Duels won:</b> the team that wins more physical battles gets a small edge (it controls the game more).</li>
+      <li><b>Home advantage:</b> added automatically — home team +12%. You never touch it.</li>
+      <li><b>Poisson math:</b> the final expected-goal numbers are turned into the probability of every possible score (0-0, 1-0, 2-1...), and those add up to the win/draw/loss percentages you see.</li>
+    </ul>
+    <p><b>Fair odds</b> (purple numbers) = 1 ÷ probability. If a bookmaker offers HIGHER odds than the fair odds, the model sees value. If lower, the market disagrees — be careful.</p>
+    <p><b>Remember:</b> this is a guide, not a guarantee. Stats from only 5-6 matches can mislead. Always also check injuries, suspensions and motivation before deciding.</p>
+  </details>
+
+  <p class="footer-note">Educational tool. Probabilities are estimates, not guarantees — bet responsibly or not at all.</p>
+</div>
+
+<script>
+// ---- Fixed, hidden settings (keep it simple for the user) ----
+const HOME_BOOST = 1.12;   // home teams score ~12% more (historical average)
+const AWAY_DROP  = 0.95;   // away teams score ~5% less
+const GK_CUT     = 0.08;   // each 1.0 Goals Prevented removes 8% of opponent's goals
+const DUEL_EDGE  = 0.004;  // each duel won above the opponent = +0.4% goals
+const XA_ANCHOR  = 1.2;    // league-typical xA per match
+
+const defaults = {
+  h_name:"Mantova", h_xg:1.48, h_xgot:1.46, h_xa:1.03, h_gp:0.85, h_dw:51.0,
+  a_name:"Palermo", a_xg:2.16, a_xgot:2.16, a_xa:1.53, a_gp:2.17, a_dw:45.2
+};
+
+function poisson(k,lam){ let f=1; for(let i=2;i<=k;i++) f*=i; return Math.pow(lam,k)*Math.exp(-lam)/f; }
+function g(id){ return parseFloat(document.getElementById(id).value)||0; }
+function pct(x){ return (x*100).toFixed(1)+"%"; }
+function odds(x){ return x>0.001 ? "fair odds "+(1/x).toFixed(2) : ""; }
+
+function calc(){
+  const hName = document.getElementById("h_name").value || "Home";
+  const aName = document.getElementById("a_name").value || "Away";
+
+  function lambda(xg, xgot, xa, oppGp, dw, oppDw, isHome){
+    // 1) attack base: mostly xG, some xGOT (finishing), a touch of xA (creativity)
+    let atk = 0.5*xg + 0.3*xgot + 0.2*(xa/XA_ANCHOR)*xg;
+    // 2) opponent's goalkeeper steals goals
+    atk *= Math.max(0.5, 1 - GK_CUT*oppGp);
+    // 3) small edge for winning more duels
+    atk *= 1 + DUEL_EDGE*(dw - oppDw);
+    // 4) automatic home advantage
+    atk *= isHome ? HOME_BOOST : AWAY_DROP;
+    return Math.max(0.05, atk);
+  }
+
+  const lh = lambda(g("h_xg"), g("h_xgot"), g("h_xa"), g("a_gp"), g("h_dw"), g("a_dw"), true);
+  const la = lambda(g("a_xg"), g("a_xgot"), g("a_xa"), g("h_gp"), g("a_dw"), g("h_dw"), false);
+
+  document.getElementById("lam_h").textContent = lh.toFixed(2);
+  document.getElementById("lam_a").textContent = la.toFixed(2);
+  document.getElementById("lam_h_l").textContent = hName+" expected goals";
+  document.getElementById("lam_a_l").textContent = aName+" expected goals";
+
+  const MAX = 8;
+  let pH=0,pD=0,pA=0,pO25=0,pBTTS=0;
+  const M=[];
+  for(let i=0;i<=MAX;i++){ M[i]=[]; for(let j=0;j<=MAX;j++){
+    const p = poisson(i,lh)*poisson(j,la);
+    M[i][j]=p;
+    if(i>j)pH+=p; else if(i===j)pD+=p; else pA+=p;
+    if(i+j>2.5)pO25+=p;
+    if(i>0&&j>0)pBTTS+=p;
+  }}
+  const tot=pH+pD+pA; pH/=tot;pD/=tot;pA/=tot;
+
+  document.getElementById("bar_h").style.width=(pH*100)+"%";
+  document.getElementById("bar_d").style.width=(pD*100)+"%";
+  document.getElementById("bar_a").style.width=(pA*100)+"%";
+  document.getElementById("bar_h").textContent=pct(pH);
+  document.getElementById("bar_d").textContent=pct(pD);
+  document.getElementById("bar_a").textContent=pct(pA);
+  document.getElementById("lbl_h").textContent=hName+" win";
+  document.getElementById("lbl_a").textContent=aName+" win";
+
+  const set=(id,p)=>{document.getElementById("st_"+id).textContent=pct(p);document.getElementById("od_"+id).textContent=odds(p);};
+  set("1x",pH+pD); set("x2",pA+pD); set("12",pH+pA);
+  set("o25",pO25); set("u25",1-pO25); set("btts",pBTTS);
+
+  const flat=[];
+  for(let i=0;i<=MAX;i++)for(let j=0;j<=MAX;j++)flat.push({i,j,p:M[i][j]});
+  flat.sort((x,y)=>y.p-x.p);
+  document.getElementById("scorelist").innerHTML = flat.slice(0,6)
+    .map(s=>`<div class="scorechip"><b>${s.i}–${s.j}</b> &nbsp;${pct(s.p)}</div>`).join("");
+
+  const SHOW=6;
+  let html="<tr><th>"+hName+" \\ "+aName+"</th>";
+  for(let j=0;j<=SHOW;j++)html+="<th>"+j+"</th>"; html+="</tr>";
+  for(let i=0;i<=SHOW;i++){
+    html+="<tr><th>"+i+"</th>";
+    for(let j=0;j<=SHOW;j++){
+      const p=M[i][j]*100;
+      const alpha=Math.min(p/14,1);
+      html+=`<td style="background:rgba(88,166,255,${(alpha*0.55).toFixed(2)})">${p.toFixed(1)}</td>`;
+    }
+    html+="</tr>";
+  }
+  document.getElementById("matrix").innerHTML=html;
+}
+
+function resetDefaults(){
+  for(const k in defaults) document.getElementById(k).value = defaults[k];
+  calc();
+}
+
+document.querySelectorAll("input").forEach(el=>el.addEventListener("input",calc));
+calc();
+</script>
+</body>
+</html>
