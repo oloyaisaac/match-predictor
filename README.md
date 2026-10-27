@@ -3,7 +3,9 @@
 A simple football match prediction calculator. Enter **5 numbers per team** from
 [Sofascore](https://www.sofascore.com) and get win/draw/loss probabilities, the most
 likely scorelines, Over/Under 2.5 and Both-Teams-To-Score — powered by a Poisson model
-(the same basic math professional prediction models use).
+(the same basic math professional prediction models use). Inputs are **Bayesian-shrunk
+toward the league average** and **adjusted for the opponent's defensive strength** before
+any probability is calculated, so a 5–6 match hot streak against weak teams can't dominate.
 
 ## 🔢 The 5 inputs per team (all from Sofascore's Lineups tab)
 
@@ -22,18 +24,51 @@ boost that decades of football history show home teams enjoy.
 
 ## 🧠 How the model thinks (plain words)
 
-1. **Attack** — xG, xGOT and xA together estimate how many goals a team *should* score.
-2. **Opponent's goalkeeper** — a keeper with high Goals Prevented steals goals from you.
-3. **Duels won** — winning more physical battles gives a small edge.
+1. **Shrink the sample** — every entered stat is pulled toward the league average, because
+   5–6 matches of xG is a noisy sample (xG only stabilises after ~20 matches).
+2. **Attack** — the shrunk xG, xGOT and xA together estimate how many goals a team *should* score.
+3. **Opponent's defense** — each team's shrunk Goals prevented and Duels won form a defensive
+   index (1.00 = league average); the opponent's attack is divided by that index. A 1.20 defense
+   cuts expected scoring by ~17%, a 0.80 defense inflates it by 25%.
 4. **Home advantage** — applied automatically.
 5. **Poisson math** — the expected-goal numbers are converted into the probability of
    every possible scoreline, which add up to the win/draw/loss percentages.
 
+## 🎯 Opponent adjustment & Bayesian shrinkage
+
+No historical database or extra data entry is required — the correction is computed entirely
+from the 10 numbers already entered, plus a small set of editable league averages (hidden
+under *"League averages & sample size"*, with sensible defaults).
+
+**Bayesian shrinkage** is applied to all five stats of both teams:
+
+```
+shrunk = (n × raw + k × league_average) ÷ (n + k)
+```
+
+- `n` is the matches-sampled setting (default **6**, matching Sofascore's rolling window).
+- `k = 8` is the fixed prior weight. At n = 6 the league average carries ~57% of the weight;
+  by n = 20 that falls to ~29%, so mature-season data is trusted more.
+- Edit the five league averages when predicting in a stronger or weaker league; the blank/invalid
+  sample-size setting safely falls back to 6.
+
+**Defensive index** — each team's shrunk Goals prevented and Duels won are expressed relative
+to the league averages and blended 50/50, then clamped to 0.60–1.60 to stop tiny-sample extremes:
+
+```
+def_index = 0.5 × (shrunk_GP ÷ avg_GP) + 0.5 × (shrunk_duels ÷ avg_duels)
+```
+
+Each attack is then divided by the *opponent's* index. This replaces the old fixed
+goalkeeper/duel multipliers with a single measured, relative adjustment. The **adjustment
+card** above the prediction shows every raw → adjusted value, both defensive indices and the
+exact multiplier applied to each attack, so nothing changes invisibly.
+
 ## 💪 Team strength index
 
 Below the score matrix you'll find two split bars, recalculated live as you type.
-They are **informational only** — they do not change the expected-goals or Poisson
-results above; everything else works exactly as before.
+They are **informational only** — they use the raw (unshrunk) inputs and do not change
+the expected-goals or Poisson results above.
 
 - **Attack strength** — each team's `(xG + xGOT)` as a share of both teams' combined
   `(xG + xGOT)`, shown as a percentage. The two sides always add up to 100%.
@@ -42,51 +77,6 @@ results above; everything else works exactly as before.
 
 Read the four numbers as the two matchups: home attack vs away defense, and
 away attack vs home defense. If all inputs in a pair are zero, the bar falls back to 50/50.
-
-## 🧪 Backtesting harness
-
-Below the prediction card is a fully offline backtesting engine. It runs the **exact same
-model math** as the live calculator (via a shared `predictMatch()` function) over a list of
-past matches and reports how accurate the model really is — because you cannot improve what
-you don't measure.
-
-### Dataset format (CSV)
-
-Paste CSV text, upload a `.csv` file, or build a dataset row-by-row with the *"log the match
-currently in the form"* helper. Columns (header row required, any column order accepted):
-
-| Column | Meaning |
-|---|---|
-| `home`, `away` | Team names (optional, for display) |
-| `h_xg, h_xgot, h_xa, h_gp, h_dw` | The 5 home-team inputs, same as the form |
-| `a_xg, a_xgot, a_xa, a_gp, a_dw` | The 5 away-team inputs |
-| `hg`, `ag` | Actual full-time home / away goals (the truth used for scoring) |
-| `odds_h, odds_d, odds_a` | Optional bookmaker decimal odds, for the market benchmark |
-
-`fthg`/`ftag` are accepted as aliases for `hg`/`ag`. Rows with missing or non-numeric required
-values are skipped with a count. The app ships with a clearly-labelled **synthetic sample
-dataset** so the harness works out of the box — replace it with matches you log yourself.
-
-### What the scores mean
-
-- **1X2 pick accuracy** — how often the single highest-probability outcome actually happened.
-- **Brier score** (0–2, lower better) — squared error of the three probabilities; a uniform
-  1/3-each guess scores 0.667.
-- **Log loss** (lower better) — punishes confident wrong predictions hard; uniform = 1.099.
-- **RPS (Ranked Probability Score)** — like Brier but respects the home → draw → away ordering,
-  so calling "home" when "away" won costs more than calling "draw".
-- **Calibration table** — groups every predicted probability into 10% buckets and compares the
-  average prediction against the observed frequency. A calibrated model shows matching numbers.
-- **Over 2.5 / BTTS Brier & log loss** — the same scoring for the binary markets.
-- **Bookmaker benchmark** — when odds are supplied, the margin (overround) is removed and the
-  same scores are computed for market probabilities, showing exactly who is sharper.
-
-### The honest ceiling
-
-No model can be 100% right on single matches: football contains irreducible randomness (red
-cards, deflections, referee decisions). Professional targets are **calibration** and slightly
-beating the closing market over *thousands* of matches. Use the harness to track whether changes
-to the model actually improve these scores out-of-sample rather than trusting vibes.
 
 ## 🚀 How to use
 

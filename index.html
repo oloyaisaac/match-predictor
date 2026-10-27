@@ -66,28 +66,27 @@
   .footer-note{margin-top:16px; font-size:.78rem; color:var(--muted); text-align:center;}
   .reset{margin-top:14px; background:var(--panel2); color:var(--blue); border:1px solid var(--border); border-radius:8px; padding:8px 16px; cursor:pointer; font-size:.85rem;}
   .reset:hover{border-color:var(--blue);}
-  .harness{margin-top:18px;}
-  .harness textarea{width:100%; min-height:150px; margin-top:10px; background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.78rem; line-height:1.45;}
-  .bt-btns{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;}
-  .bt-btns .reset{margin-top:0;}
-  .bt-sub{font-size:.8rem; color:var(--muted); margin:8px 0 2px;}
-  .bt-mini{display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-top:8px;}
-  @media(max-width:700px){.bt-mini{grid-template-columns:repeat(2,1fr);}}
-  .bt-mini input{padding:6px 8px; font-size:.85rem;}
-  table.bt{border-collapse:collapse; width:100%; margin-top:8px; font-size:.75rem;}
-  table.bt th, table.bt td{border:1px solid var(--border); padding:5px 7px; text-align:center; white-space:nowrap;}
-  table.bt th{background:var(--panel2); color:var(--muted); font-weight:600;}
-  table.bt td.name, table.bt th.name{text-align:left; white-space:normal;}
-  .bt-scroll{max-height:360px; overflow:auto; margin-top:6px;}
-  .hit{color:var(--green); font-weight:700;}
-  .miss{color:#f85149; font-weight:700;}
-  .bt-msg{font-size:.8rem; color:var(--yellow); margin-left:10px;}
+  .settings-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:6px;}
+  @media(max-width:700px){.settings-grid{grid-template-columns:repeat(2,1fr);}}
+  .adj-card{margin-top:18px;}
+  table.adj{border-collapse:collapse; width:100%; margin-top:8px; font-size:.8rem;}
+  table.adj th, table.adj td{border:1px solid var(--border); padding:7px 9px; text-align:center;}
+  table.adj th{background:var(--panel2); color:var(--muted); font-weight:600;}
+  table.adj td.name, table.adj th.name{text-align:left;}
+  table.adj .raw{color:var(--muted);}
+  table.adj .arrow{color:var(--muted); padding:0 4px;}
+  .def-boxes{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:14px;}
+  @media(max-width:700px){.def-boxes{grid-template-columns:1fr;}}
+  .def-box{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:12px; text-align:center;}
+  .def-box .v{font-size:1.5rem; font-weight:700;}
+  .def-box .l{font-size:.75rem; color:var(--muted); margin-top:2px;}
+  .def-box .s{font-size:.72rem; color:var(--purple); margin-top:4px;}
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>⚽ Match Predictor</h1>
-  <p class="sub">Enter 5 numbers per team from Sofascore → get win/draw/loss probabilities, likely scores, Over/Under and BTTS.</p>
+  <p class="sub">Enter 5 numbers per team from Sofascore → opponent-adjusted, shrinkage-corrected win/draw/loss probabilities, likely scores, Over/Under and BTTS.</p>
 
   <div class="note">
     🏟️ <b>Home advantage is automatic.</b> The team on the left is the HOME team — it gets the standard boost (home teams score ~12% more, based on decades of football history). You don't need to enter anything for it.
@@ -159,6 +158,46 @@
 
   <button class="reset" onclick="resetDefaults()">↺ Reset to Mantova vs Palermo example</button>
 
+  <!-- LEAGUE SETTINGS (advanced, collapsed by default) -->
+  <details>
+    <summary>⚙️ League averages &amp; sample size <span class="hint">(advanced — sensible defaults already set)</span></summary>
+    <p>Raw per-match stats from only 5–6 games are noisy. Every input is shrunk toward the league average below using <b>shrunk = (n × raw + k × average) ÷ (n + k)</b>, where n is the matches-sampled setting and k = 8 is the fixed prior weight (xG only stabilises after ~20 matches). Edit these when switching to a stronger or weaker league.</p>
+    <div class="settings-grid">
+      <div><label>League avg xG</label><input type="number" id="lg_xg" step="0.01" value="1.35"></div>
+      <div><label>League avg xGOT</label><input type="number" id="lg_xgot" step="0.01" value="1.30"></div>
+      <div><label>League avg xA</label><input type="number" id="lg_xa" step="0.01" value="1.10"></div>
+      <div><label>League avg Goals prevented</label><input type="number" id="lg_gp" step="0.01" value="1.00"></div>
+      <div><label>League avg Duels won</label><input type="number" id="lg_dw" step="0.1" value="50.0"></div>
+      <div><label>Matches sampled (n)</label><input type="number" id="lg_n" step="1" min="1" max="38" value="6"></div>
+    </div>
+  </details>
+
+  <!-- ADJUSTMENT DETAILS -->
+  <div class="card adj-card">
+    <h2>🧮 Opponent &amp; shrinkage adjustment</h2>
+    <p class="hint" style="margin-top:0;">Each raw stat is shrunk toward the league average, then each attack is divided by the opponent's defensive index (1.00 = average defense). These corrected values are what feed the prediction below.</p>
+    <div style="overflow-x:auto;">
+      <table class="adj">
+        <thead>
+          <tr><th class="name">Stat</th><th>Home: raw → adjusted</th><th>Away: raw → adjusted</th></tr>
+        </thead>
+        <tbody id="adj_body"></tbody>
+      </table>
+    </div>
+    <div class="def-boxes">
+      <div class="def-box">
+        <div class="v" id="def_idx_h">–</div>
+        <div class="l" id="def_idx_h_l">Home defensive index</div>
+        <div class="s" id="def_idx_h_s"></div>
+      </div>
+      <div class="def-box">
+        <div class="v" id="def_idx_a">–</div>
+        <div class="l" id="def_idx_a_l">Away defensive index</div>
+        <div class="s" id="def_idx_a_s"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- RESULTS -->
   <div class="card results">
     <h2>📊 Prediction</h2>
@@ -192,7 +231,7 @@
     <div style="overflow-x:auto;"><table class="matrix" id="matrix"></table></div>
 
     <h2 style="margin-top:22px;">💪 Team strength index</h2>
-    <label>⚔️ Attack strength <span class="hint">(share of both teams' combined xG + xGOT)</span></label>
+    <label>⚔️ Attack strength <span class="hint">(share of both teams' combined xG + xGOT, raw inputs)</span></label>
     <div class="strength-bars">
       <div class="sb-home" id="atk_bar_h">–</div>
       <div class="sb-away" id="atk_bar_a">–</div>
@@ -202,7 +241,7 @@
       <span id="atk_lbl_a" style="text-align:right;"></span>
     </div>
 
-    <label style="margin-top:14px;">🛡️ Defense strength <span class="hint">(50/50 blend of Goals prevented share &amp; Duels won share)</span></label>
+    <label style="margin-top:14px;">🛡️ Defense strength <span class="hint">(50/50 blend of Goals prevented share &amp; Duels won share, raw inputs)</span></label>
     <div class="strength-bars">
       <div class="sb-home" id="def_bar_h">–</div>
       <div class="sb-away" id="def_bar_a">–</div>
@@ -210,49 +249,6 @@
     <div class="strength-labels">
       <span id="def_lbl_h"></span>
       <span id="def_lbl_a" style="text-align:right;"></span>
-    </div>
-  </div>
-
-  <!-- BACKTESTING HARNESS -->
-  <div class="card harness">
-    <h2>🧪 Backtesting harness <span class="badge" style="background:#1f2f4d;color:var(--blue);">NEW</span></h2>
-    <p class="bt-sub" style="margin-top:0;">Tests the model's real accuracy on past matches. Everything runs locally in your browser — paste or upload a CSV of logged matches (the same 5 inputs per team, plus the final score and optional bookmaker odds) and every prediction is scored. <b style="color:var(--text);">Lower</b> Brier / log loss / RPS means sharper forecasts; a well-calibrated model's predicted % should match how often each outcome actually happens.</p>
-
-    <div class="bt-btns">
-      <button class="reset" id="bt_sample" type="button">Load sample data</button>
-      <button class="reset" id="bt_upload" type="button">Upload CSV…</button>
-      <button class="reset" id="bt_clear" type="button">Clear</button>
-      <input type="file" id="bt_file" accept=".csv,text/csv" style="display:none;">
-    </div>
-
-    <textarea id="bt_data" spellcheck="false" placeholder="Paste CSV here. Required columns: home,away,h_xg,h_xgot,h_xa,h_gp,h_dw,a_xg,a_xgot,a_xa,a_gp,a_dw,hg,ag — optional: odds_h,odds_d,odds_a (decimal odds)."></textarea>
-
-    <details style="margin-top:12px;">
-      <summary>➕ Log the match currently entered in the form above</summary>
-      <p class="bt-sub">Type in the real final score (and optionally the bookmaker's decimal odds), then add it as a row. Build this up over a season and your own accuracy picture emerges.</p>
-      <div class="bt-mini">
-        <div><label style="margin-top:0;">Home goals</label><input type="number" id="bt_hg" min="0" step="1"></div>
-        <div><label style="margin-top:0;">Away goals</label><input type="number" id="bt_ag" min="0" step="1"></div>
-        <div><label style="margin-top:0;">Odds home</label><input type="number" id="bt_oh" step="0.01" placeholder="optional"></div>
-        <div><label style="margin-top:0;">Odds draw</label><input type="number" id="bt_od" step="0.01" placeholder="optional"></div>
-        <div><label style="margin-top:0;">Odds away</label><input type="number" id="bt_oa" step="0.01" placeholder="optional"></div>
-      </div>
-      <button class="reset" id="bt_addrow" type="button">Add this match to the dataset</button>
-    </details>
-
-    <div style="margin-top:12px;">
-      <button class="reset" id="bt_run" type="button" style="color:var(--green);border-color:#1f6f3f;">▶ Run backtest</button>
-      <span class="bt-msg" id="bt_msg"></span>
-    </div>
-
-    <div id="bt_results" style="display:none;">
-      <h2 style="margin-top:18px;">📈 Accuracy summary</h2>
-      <div id="bt_summary"></div>
-      <div id="bt_bookie"></div>
-      <h2 style="margin-top:18px;">🎯 Calibration (predicted % vs what actually happened)</h2>
-      <div class="bt-scroll"><table class="bt" id="bt_calib"></table></div>
-      <h2 style="margin-top:18px;">🧾 Every match tested</h2>
-      <div class="bt-scroll"><table class="bt" id="bt_matches"></table></div>
     </div>
   </div>
 
@@ -267,13 +263,13 @@
     </ul>
     <p><b>How the model thinks</b> — in plain words:</p>
     <ul>
-      <li><b>Attack:</b> xG, xGOT and xA together say how many goals a team "should" score per game.</li>
-      <li><b>Opponent's goalkeeper:</b> a keeper with high Goals Prevented steals goals from you. Fortin's 2.17 cuts Mantova's scoring by roughly 17%.</li>
-      <li><b>Duels won:</b> the team that wins more physical battles gets a small edge (it controls the game more).</li>
-      <li><b>Home advantage:</b> added automatically — home team +12%. You never touch it.</li>
+      <li><b>Shrink the sample:</b> 5–6 matches is a tiny, noisy sample. Every entered stat is pulled toward the league average (weight ~57% league average at n = 6, falling to ~29% by n = 20), so a freak hot streak can't dominate the prediction.</li>
+      <li><b>Attack base:</b> shrunk xG, xGOT and xA together say how many goals a team "should" score per game.</li>
+      <li><b>Opponent's defense:</b> each team's shrunk Goals prevented and Duels won form a defensive index (1.00 = league average). Your attack is <b>divided</b> by the opponent's index — a 1.20 defense cuts it by ~17%, a 0.80 defense boosts it by 25%. This replaces the old fixed goalkeeper/duel multipliers with a measured, relative adjustment.</li>
+      <li><b>Home advantage:</b> added automatically — home team ×1.12, away team ×0.95. You never touch it.</li>
       <li><b>Poisson math:</b> the final expected-goal numbers are turned into the probability of every possible score (0-0, 1-0, 2-1...), and those add up to the win/draw/loss percentages you see.</li>
     </ul>
-    <p><b>Team strength index</b> (the two split bars under the score matrix) — extra information only, it does <b>not</b> change any prediction above:</p>
+    <p><b>Team strength index</b> (the two split bars under the score matrix) — descriptive only, calculated from the raw inputs; it does <b>not</b> change any prediction:</p>
     <ul>
       <li><b>Attack strength:</b> each team's xG + xGOT shown as a share of both teams' combined xG + xGOT. The two sides always add up to 100%.</li>
       <li><b>Defense strength:</b> a 50/50 blend of each team's share of the combined Goals prevented and the combined Duels won. Again, the two sides add up to 100%.</li>
@@ -290,55 +286,79 @@
 // ---- Fixed, hidden settings (keep it simple for the user) ----
 const HOME_BOOST = 1.12;   // home teams score ~12% more (historical average)
 const AWAY_DROP  = 0.95;   // away teams score ~5% less
-const GK_CUT     = 0.08;   // each 1.0 Goals Prevented removes 8% of opponent's goals
-const DUEL_EDGE  = 0.004;  // each duel won above the opponent = +0.4% goals
-const XA_ANCHOR  = 1.2;    // league-typical xA per match
+const SHRINK_K   = 8;      // Bayesian prior weight, in "matches" (~xG stabilisation horizon)
+const DEF_MIN    = 0.6;    // defensive index clamp — stops extreme tiny-sample values
+const DEF_MAX    = 1.6;
 
 const defaults = {
   h_name:"Mantova", h_xg:1.48, h_xgot:1.46, h_xa:1.03, h_gp:0.85, h_dw:51.0,
-  a_name:"Palermo", a_xg:2.16, a_xgot:2.16, a_xa:1.53, a_gp:2.17, a_dw:45.2
+  a_name:"Palermo", a_xg:2.16, a_xgot:2.16, a_xa:1.53, a_gp:2.17, a_dw:45.2,
+  lg_xg:1.35, lg_xgot:1.30, lg_xa:1.10, lg_gp:1.00, lg_dw:50.0, lg_n:6
 };
 
 function poisson(k,lam){ let f=1; for(let i=2;i<=k;i++) f*=i; return Math.pow(lam,k)*Math.exp(-lam)/f; }
 function g(id){ return parseFloat(document.getElementById(id).value)||0; }
 function pct(x){ return (x*100).toFixed(1)+"%"; }
 function odds(x){ return x>0.001 ? "fair odds "+(1/x).toFixed(2) : ""; }
+function clamp(x,lo,hi){ return Math.min(hi, Math.max(lo, x)); }
 
-function lambda(xg, xgot, xa, oppGp, dw, oppDw, isHome){
-  // 1) attack base: mostly xG, some xGOT (finishing), a touch of xA (creativity)
-  let atk = 0.5*xg + 0.3*xgot + 0.2*(xa/XA_ANCHOR)*xg;
-  // 2) opponent's goalkeeper steals goals
-  atk *= Math.max(0.5, 1 - GK_CUT*oppGp);
-  // 3) small edge for winning more duels
-  atk *= 1 + DUEL_EDGE*(dw - oppDw);
-  // 4) automatic home advantage
-  atk *= isHome ? HOME_BOOST : AWAY_DROP;
-  return Math.max(0.05, atk);
+// Bayesian shrinkage: pull a raw small-sample stat toward the league average.
+function shrink(raw, avg, n, k){ return (n*raw + k*avg)/(n+k); }
+
+// Defensive index from the two defensive inputs, each expressed relative to the
+// league average (1.00 = average). 50/50 blend, clamped to sane bounds.
+function defensiveIndex(gpS, dwS, avgGp, avgDw){
+  const gi = avgGp > 0 ? gpS/avgGp : 1;
+  const di = avgDw > 0 ? dwS/avgDw : 1;
+  return clamp(0.5*gi + 0.5*di, DEF_MIN, DEF_MAX);
 }
 
-// Pure prediction for one match row — the single source of truth shared by the
-// live calculator above and the backtesting harness below.
-function predictMatch(d){
-  const lh = lambda(d.h_xg, d.h_xgot, d.h_xa, d.a_gp, d.h_dw, d.a_dw, true);
-  const la = lambda(d.a_xg, d.a_xgot, d.a_xa, d.h_gp, d.a_dw, d.h_dw, false);
-  const MAX = 8;
-  let pH=0,pD=0,pA=0,pO25=0,pBTTS=0;
-  for(let i=0;i<=MAX;i++) for(let j=0;j<=MAX;j++){
-    const p = poisson(i,lh)*poisson(j,la);
-    if(i>j)pH+=p; else if(i===j)pD+=p; else pA+=p;
-    if(i+j>2.5)pO25+=p;
-    if(i>0&&j>0)pBTTS+=p;
-  }
-  const tot=pH+pD+pA;
-  return {lh, la, pH:pH/tot, pD:pD/tot, pA:pA/tot, pO25, pBTTS};
+// Expected goals from SHRUNK attacking stats and the OPPONENT's defensive index.
+function lambda(xg, xgot, xa, leagueXA, oppDef, isHome){
+  // 1) attack base: mostly xG, some xGOT (finishing), a touch of xA (creativity)
+  let atk = 0.5*xg + 0.3*xgot + 0.2*(xa/leagueXA)*xg;
+  // 2) opponent adjustment: strong defense divides your attack, weak defense multiplies it
+  atk *= 1/oppDef;
+  // 3) automatic home advantage
+  atk *= isHome ? HOME_BOOST : AWAY_DROP;
+  return Math.max(0.05, atk);
 }
 
 function calc(){
   const hName = document.getElementById("h_name").value || "Home";
   const aName = document.getElementById("a_name").value || "Away";
 
-  const lh = lambda(g("h_xg"), g("h_xgot"), g("h_xa"), g("a_gp"), g("h_dw"), g("a_dw"), true);
-  const la = lambda(g("a_xg"), g("a_xgot"), g("a_xa"), g("h_gp"), g("a_dw"), g("h_dw"), false);
+  // League settings (guarded so bad/blank settings can never break the math).
+  const avg = { xg:g("lg_xg"), xgot:g("lg_xgot"), xa:g("lg_xa"), gp:g("lg_gp"), dw:g("lg_dw") };
+  let n = parseInt(document.getElementById("lg_n").value, 10);
+  if(!isFinite(n) || n < 1) n = 6;
+  n = clamp(n, 1, 38);
+
+  // ---- 1) Shrink every raw input toward the league average ----
+  const raw = {
+    h:{xg:g("h_xg"), xgot:g("h_xgot"), xa:g("h_xa"), gp:g("h_gp"), dw:g("h_dw")},
+    a:{xg:g("a_xg"), xgot:g("a_xgot"), xa:g("a_xa"), gp:g("a_gp"), dw:g("a_dw")}
+  };
+  const S = {
+    h:{ xg:shrink(raw.h.xg, avg.xg, n, SHRINK_K),
+        xgot:shrink(raw.h.xgot, avg.xgot, n, SHRINK_K),
+        xa:shrink(raw.h.xa, avg.xa, n, SHRINK_K),
+        gp:shrink(raw.h.gp, avg.gp, n, SHRINK_K),
+        dw:shrink(raw.h.dw, avg.dw, n, SHRINK_K) },
+    a:{ xg:shrink(raw.a.xg, avg.xg, n, SHRINK_K),
+        xgot:shrink(raw.a.xgot, avg.xgot, n, SHRINK_K),
+        xa:shrink(raw.a.xa, avg.xa, n, SHRINK_K),
+        gp:shrink(raw.a.gp, avg.gp, n, SHRINK_K),
+        dw:shrink(raw.a.dw, avg.dw, n, SHRINK_K) }
+  };
+
+  // ---- 2) Defensive index per team (each attack is scored against the other) ----
+  const defH = defensiveIndex(S.h.gp, S.h.dw, avg.gp, avg.dw);
+  const defA = defensiveIndex(S.a.gp, S.a.dw, avg.gp, avg.dw);
+
+  // ---- 3) Expected goals from corrected inputs ----
+  const lh = lambda(S.h.xg, S.h.xgot, S.h.xa, avg.xa, defA, true);
+  const la = lambda(S.a.xg, S.a.xgot, S.a.xa, avg.xa, defH, false);
 
   document.getElementById("lam_h").textContent = lh.toFixed(2);
   document.getElementById("lam_a").textContent = la.toFixed(2);
@@ -390,20 +410,39 @@ function calc(){
   }
   document.getElementById("matrix").innerHTML=html;
 
-  // ---- Team strength index (display only — never changes lambda/Poisson above) ----
-  // Attack: each team's (xG + xGOT) as a share of the two teams' combined total.
-  const hAtk = g("h_xg") + g("h_xgot");
-  const aAtk = g("a_xg") + g("a_xgot");
-  const atkTot = hAtk + aAtk;
-  const hAtkP = atkTot > 0 ? hAtk/atkTot : 0.5;   // 50/50 fallback if all inputs are 0
+  // ---- Adjustment transparency table ----
+  const rows = [
+    ["xG",        raw.h.xg,   S.h.xg,   raw.a.xg,   S.a.xg,   2],
+    ["xGOT",      raw.h.xgot, S.h.xgot, raw.a.xgot, S.a.xgot, 2],
+    ["xA",        raw.h.xa,   S.h.xa,   raw.a.xa,   S.a.xa,   2],
+    ["Goals prevented", raw.h.gp, S.h.gp, raw.a.gp, S.a.gp, 2],
+    ["Duels won", raw.h.dw,   S.h.dw,   raw.a.dw,   S.a.dw,   1]
+  ];
+  document.getElementById("adj_body").innerHTML = rows.map(r=>
+    `<tr><td class="name">${r[0]}</td>`+
+    `<td><span class="raw">${r[1].toFixed(r[5])}</span><span class="arrow">→</span><b>${r[2].toFixed(r[5])}</b></td>`+
+    `<td><span class="raw">${r[3].toFixed(r[5])}</span><span class="arrow">→</span><b>${r[4].toFixed(r[5])}</b></td></tr>`
+  ).join("");
 
-  // Defense: 50/50 blend of the Goals-prevented share and the Duels-won share.
-  const hGp = g("h_gp"), aGp = g("a_gp");
-  const hDw = g("h_dw"), aDw = g("a_dw");
+  document.getElementById("def_idx_h").textContent = defH.toFixed(2);
+  document.getElementById("def_idx_a").textContent = defA.toFixed(2);
+  document.getElementById("def_idx_h_l").textContent = hName+" defensive index";
+  document.getElementById("def_idx_a_l").textContent = aName+" defensive index";
+  document.getElementById("def_idx_h_s").textContent = aName+"'s attack ÷ "+defH.toFixed(2)+" (×"+(1/defH).toFixed(2)+")";
+  document.getElementById("def_idx_a_s").textContent = hName+"'s attack ÷ "+defA.toFixed(2)+" (×"+(1/defA).toFixed(2)+")";
+
+  // ---- Team strength index (descriptive, raw inputs — never changes the math above) ----
+  const hAtk = raw.h.xg + raw.h.xgot;
+  const aAtk = raw.a.xg + raw.a.xgot;
+  const atkTot = hAtk + aAtk;
+  const hAtkP = atkTot > 0 ? hAtk/atkTot : 0.5;
+
+  const hGp = raw.h.gp, aGp = raw.a.gp;
+  const hDw = raw.h.dw, aDw = raw.a.dw;
   const gpTot = hGp + aGp, dwTot = hDw + aDw;
   const hGpShare = gpTot > 0 ? hGp/gpTot : 0.5;
   const hDwShare = dwTot > 0 ? hDw/dwTot : 0.5;
-  const hDefP = (hGpShare + hDwShare) / 2;        // away side is always the complement
+  const hDefP = (hGpShare + hDwShare) / 2;
 
   const setStrengthBar = (hid, aid, hp) => {
     document.getElementById(hid).style.width = (hp*100)+"%";
@@ -425,241 +464,7 @@ function resetDefaults(){
   calc();
 }
 
-/* ===================== Backtesting harness (100% in-browser) ===================== */
-const BT_HEADER = "home,away,h_xg,h_xgot,h_xa,h_gp,h_dw,a_xg,a_xgot,a_xa,a_gp,a_dw,hg,ag,odds_h,odds_d,odds_a";
-const BT_REQUIRED = ["h_xg","h_xgot","h_xa","h_gp","h_dw","a_xg","a_xgot","a_xa","a_gp","a_dw","hg","ag"];
-const BT_EPS = 1e-12;
-// Synthetic demonstration rows — clearly sample data, not real historical results.
-// Replace with matches you log yourself for a genuine accuracy picture.
-const SAMPLE_CSV =
-`home,away,h_xg,h_xgot,h_xa,h_gp,h_dw,a_xg,a_xgot,a_xa,a_gp,a_dw,hg,ag,odds_h,odds_d,odds_a
-Mantova,Palermo,1.48,1.46,1.03,0.85,51.0,2.16,2.16,1.53,2.17,45.2,1,2,3.40,3.20,2.15
-Parma,Cosenza,1.72,1.65,1.24,1.10,50.4,1.05,1.00,0.88,0.70,47.6,2,0,1.95,3.30,4.00
-Brescia,Cremonese,1.30,1.28,0.95,0.90,49.8,1.35,1.30,1.02,1.05,48.9,1,1,2.55,3.10,2.85
-Venezia,Reggiana,1.55,1.50,1.15,1.20,52.1,1.20,1.15,0.90,0.80,46.4,3,1,2.10,3.25,3.50
-Modena,Bari,1.10,1.05,0.85,0.75,48.0,1.60,1.55,1.20,1.30,50.2,0,1,3.10,3.20,2.30
-Pisa,Spezia,1.40,1.38,1.05,1.00,49.5,1.25,1.20,0.95,0.95,48.5,2,2,2.40,3.15,3.00
-Como,Cittadella,1.80,1.75,1.30,1.15,51.3,0.95,0.90,0.80,0.65,46.0,1,0,1.80,3.40,4.40
-Catanzaro,Suedtirol,1.25,1.20,0.92,0.85,47.8,1.15,1.10,0.88,0.90,49.0,0,0,2.50,3.05,3.00
-Sampdoria,Brescia,1.90,1.85,1.40,1.35,53.0,1.10,1.05,0.85,0.80,46.8,2,1,1.85,3.45,4.20
-Palermo,Parma,1.65,1.60,1.25,1.10,50.0,1.45,1.40,1.10,1.00,48.2,1,1,2.35,3.20,3.05
-Cosenza,Venezia,0.90,0.85,0.72,0.60,45.5,1.70,1.65,1.28,1.25,51.0,0,2,3.80,3.30,2.00
-Cremonese,Modena,1.45,1.40,1.08,1.00,49.2,1.20,1.15,0.90,0.85,47.4,2,1,2.20,3.25,3.25
-Bari,Pisa,1.35,1.30,1.00,0.95,48.8,1.30,1.25,0.98,0.92,48.6,1,0,2.45,3.15,2.95
-Reggiana,Como,1.05,1.00,0.80,0.78,47.0,1.55,1.50,1.15,1.10,50.5,1,2,3.05,3.25,2.35
-Spezia,Mantova,1.20,1.15,0.90,0.88,48.4,1.42,1.40,1.02,0.92,49.6,2,2,2.75,3.15,2.60`;
-
-// Quote-aware CSV line splitter (handles "Milan, AC"-style quoted cells).
-function btSplitLine(line){
-  const out=[]; let cur="", q=false;
-  for(let i=0;i<line.length;i++){
-    const ch=line[i];
-    if(q){
-      if(ch==='"'){ if(line[i+1]==='"'){cur+='"'; i++;} else q=false; }
-      else cur+=ch;
-    } else if(ch==='"'){ q=true; }
-    else if(ch===","){ out.push(cur); cur=""; }
-    else cur+=ch;
-  }
-  out.push(cur);
-  return out.map(c=>c.trim());
-}
-
-function parseBacktestCSV(text){
-  const lines = text.replace(/^﻿/,"").trim().split(/\r?\n/).filter(l=>l.trim()!=="");
-  if(lines.length < 2) return {rows:[], skipped:0, error:"Need a header row plus at least one match row."};
-  const header = btSplitLine(lines[0]).map(h=>h.trim().toLowerCase());
-  const aliases = {fthg:"hg", ftag:"ag", ftr:"result"};
-  const idx = {};
-  header.forEach((h,i)=>{ idx[aliases[h]||h] = i; });
-  const missing = BT_REQUIRED.filter(c=>idx[c]===undefined);
-  if(missing.length) return {rows:[], skipped:0, error:"Missing required columns: "+missing.join(", ")+". Required header: "+BT_HEADER};
-  const rows=[]; let skipped=0;
-  for(let r=1;r<lines.length;r++){
-    const cells = btSplitLine(lines[r]);
-    const num = c => idx[c]===undefined ? NaN : parseFloat(cells[idx[c]]);
-    const d = {
-      home: idx.home!==undefined ? (cells[idx.home]||("Match "+r)) : ("Match "+r),
-      away: idx.away!==undefined ? (cells[idx.away]||"") : "",
-      h_xg:num("h_xg"), h_xgot:num("h_xgot"), h_xa:num("h_xa"), h_gp:num("h_gp"), h_dw:num("h_dw"),
-      a_xg:num("a_xg"), a_xgot:num("a_xgot"), a_xa:num("a_xa"), a_gp:num("a_gp"), a_dw:num("a_dw"),
-      hg:num("hg"), ag:num("ag"),
-      odds_h:num("odds_h"), odds_d:num("odds_d"), odds_a:num("odds_a")
-    };
-    if(BT_REQUIRED.some(c=>!isFinite(d[c]))){ skipped++; continue; }
-    rows.push(d);
-  }
-  return {rows, skipped, error:null};
-}
-
-// ---- Scoring metrics. Lower is better for all three error scores. ----
-const btBrier3 = (p,k) => Math.pow(p.pH-(k===0?1:0),2)+Math.pow(p.pD-(k===1?1:0),2)+Math.pow(p.pA-(k===2?1:0),2);
-const btLog3   = (p,k) => -Math.log(Math.max([p.pH,p.pD,p.pA][k], BT_EPS));
-// RPS respects the ordering home < draw < away, so a near-miss on the ordering hurts less than a wild miss.
-const btRPS3   = (p,k) => { const y1=k===0?1:0, y2=k<=1?1:0;
-  return (Math.pow(p.pH-y1,2)+Math.pow((p.pH+p.pD)-y2,2))/2; };
-const btBinBrier = (p,y) => Math.pow(p-y,2);
-const btBinLog   = (p,y) => -Math.log(Math.max(y?p:1-p, BT_EPS));
-const btAvg = a => a.reduce((s,x)=>s+x,0)/(a.length||1);
-
-// Convert decimal odds to probabilities, removing the bookmaker's margin (overround).
-function btBookProbs(o){
-  const raw=[1/o.h, 1/o.d, 1/o.a];
-  const s=raw.reduce((x,y)=>x+y,0);
-  return {pH:raw[0]/s, pD:raw[1]/s, pA:raw[2]/s, margin:s-1};
-}
-
-function btEsc(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
-function btTile(v,l,sub){ return `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div>${sub?`<div class="odds">${sub}</div>`:""}</div>`; }
-const BT_LABEL = ["Home","Draw","Away"];
-
-function runBacktest(){
-  const msgEl = document.getElementById("bt_msg");
-  const resEl = document.getElementById("bt_results");
-  const {rows, skipped, error} = parseBacktestCSV(document.getElementById("bt_data").value);
-  if(error){ msgEl.textContent = "⚠️ "+error; resEl.style.display="none"; return; }
-  if(!rows.length){ msgEl.textContent = "⚠️ No valid match rows found."; resEl.style.display="none"; return; }
-
-  const recs=[];
-  const calib = Array.from({length:10},()=>({n:0,sumP:0,hits:0}));
-  let acc=0;
-  const brier=[], ll=[], rps=[], oBrier=[], oLL=[], bBrier=[], bLL=[];
-  const bk={brier:[], ll:[], rps:[], acc:0, n:0, margin:[]};
-
-  rows.forEach(d=>{
-    const p = predictMatch(d);
-    const k = d.hg>d.ag ? 0 : (d.hg===d.ag ? 1 : 2);
-    const pick = p.pH>=p.pD && p.pH>=p.pA ? 0 : (p.pD>=p.pA ? 1 : 2);
-    if(pick===k) acc++;
-    brier.push(btBrier3(p,k)); ll.push(btLog3(p,k)); rps.push(btRPS3(p,k));
-    [[p.pH,k===0],[p.pD,k===1],[p.pA,k===2]].forEach(([pr,y])=>{
-      const b=Math.min(9,Math.floor(pr*10));
-      calib[b].n++; calib[b].sumP+=pr; if(y) calib[b].hits++;
-    });
-    const oY = d.hg+d.ag>2.5 ? 1 : 0;
-    const bY = (d.hg>0 && d.ag>0) ? 1 : 0;
-    oBrier.push(btBinBrier(p.pO25,oY)); oLL.push(btBinLog(p.pO25,oY));
-    bBrier.push(btBinBrier(p.pBTTS,bY)); bLL.push(btBinLog(p.pBTTS,bY));
-
-    let book=null;
-    if([d.odds_h,d.odds_d,d.odds_a].every(x=>isFinite(x)&&x>1)){
-      const bp = btBookProbs({h:d.odds_h,d:d.odds_d,a:d.odds_a});
-      const bpick = bp.pH>=bp.pD && bp.pH>=bp.pA ? 0 : (bp.pD>=bp.pA ? 1 : 2);
-      bk.n++; bk.brier.push(btBrier3(bp,k)); bk.ll.push(btLog3(bp,k));
-      bk.rps.push(btRPS3(bp,k)); bk.margin.push(bp.margin);
-      if(bpick===k) bk.acc++;
-      book={bp,bpick};
-    }
-    recs.push({d,p,k,pick,book});
-  });
-
-  const summary = {n:rows.length, acc:acc/rows.length, brier:btAvg(brier), ll:btAvg(ll), rps:btAvg(rps),
-    oBrier:btAvg(oBrier), oLL:btAvg(oLL), bBrier:btAvg(bBrier), bLL:btAvg(bLL), bk, calib};
-  renderBacktest(recs, summary);
-  msgEl.textContent = (skipped ? skipped+" row(s) skipped (bad or empty numbers). " : "") + rows.length + " matches evaluated.";
-  resEl.style.display = "block";
-}
-
-function renderBacktest(recs, s){
-  document.getElementById("bt_summary").innerHTML =
-    `<div class="stat-grid">`+
-    btTile(s.n, "Matches tested", "sample size — bigger is more reliable")+
-    btTile(pct(s.acc), "1X2 pick accuracy", "how often the top probability was right")+
-    btTile(s.brier.toFixed(3), "Brier score", "lower better · uniform guess 0.667")+
-    btTile(s.ll.toFixed(3), "Log loss", "lower better · uniform guess 1.099")+
-    btTile(s.rps.toFixed(3), "RPS", "lower better · respects H/D/A ordering")+
-    btTile(s.oBrier.toFixed(3), "Over 2.5 Brier", "log loss "+s.oLL.toFixed(3))+
-    btTile(s.bBrier.toFixed(3), "BTTS Brier", "log loss "+s.bLL.toFixed(3))+
-    `</div>`;
-
-  const bkEl = document.getElementById("bt_bookie");
-  if(s.bk.n>0){
-    const b=s.bk, sharper=(m,bm)=> m<bm ? "model sharper" : "bookmaker sharper";
-    bkEl.innerHTML =
-      `<p class="bt-sub">Bookmaker benchmark over ${b.n} matches with odds — average margin (overround) ${(btAvg(b.margin)*100).toFixed(1)}%. The market is the target to beat.</p>
-      <div class="stat-grid">
-        ${btTile(pct(b.acc/b.n), "Bookie pick accuracy", "model "+pct(s.acc))}
-        ${btTile(btAvg(b.brier).toFixed(3), "Bookie Brier", `model ${s.brier.toFixed(3)} · ${sharper(s.brier,btAvg(b.brier))}`)}
-        ${btTile(btAvg(b.ll).toFixed(3), "Bookie log loss", `model ${s.ll.toFixed(3)} · ${sharper(s.ll,btAvg(b.ll))}`)}
-        ${btTile(btAvg(b.rps).toFixed(3), "Bookie RPS", `model ${s.rps.toFixed(3)} · ${sharper(s.rps,btAvg(b.rps))}`)}
-      </div>`;
-  } else bkEl.innerHTML = "";
-
-  let calHtml = `<tr><th>Predicted probability</th><th>Avg predicted</th><th>Observed frequency</th><th>Matches</th></tr>`;
-  s.calib.forEach((b,i)=>{
-    if(!b.n) return;
-    calHtml += `<tr><td>${i*10}–${(i+1)*10}%</td><td>${(b.sumP/b.n*100).toFixed(1)}%</td><td>${(b.hits/b.n*100).toFixed(1)}%</td><td>${b.n}</td></tr>`;
-  });
-  document.getElementById("bt_calib").innerHTML = calHtml;
-
-  let mHtml = `<tr><th class="name">Match</th><th>Actual</th><th>λ H–A</th><th>Model H/D/A</th><th>Pick</th><th>Result</th><th>Bookie pick</th></tr>`;
-  recs.forEach(r=>{
-    const {d,p,k,pick,book} = r;
-    const hit = pick===k;
-    mHtml += `<tr>
-      <td class="name">${btEsc(d.home)} v ${btEsc(d.away)}</td>
-      <td>${d.hg}–${d.ag} (${BT_LABEL[k]})</td>
-      <td>${p.lh.toFixed(2)}–${p.la.toFixed(2)}</td>
-      <td>${pct(p.pH)} / ${pct(p.pD)} / ${pct(p.pA)}</td>
-      <td>${BT_LABEL[pick]}</td>
-      <td class="${hit?"hit":"miss"}">${hit?"✓ right":"✗ miss"}</td>
-      <td>${book ? BT_LABEL[book.bpick] : "–"}</td>
-    </tr>`;
-  });
-  document.getElementById("bt_matches").innerHTML = mHtml;
-}
-
-function btCsvCell(v){ return /[",\n]/.test(String(v)) ? '"'+String(v).replace(/"/g,'""')+'"' : String(v); }
-
-function addRowFromForm(){
-  const hg = parseFloat(document.getElementById("bt_hg").value);
-  const ag = parseFloat(document.getElementById("bt_ag").value);
-  const msgEl = document.getElementById("bt_msg");
-  if(!isFinite(hg) || !isFinite(ag)){ msgEl.textContent = "⚠️ Enter the actual home and away goals first."; return; }
-  const oh = parseFloat(document.getElementById("bt_oh").value);
-  const od = parseFloat(document.getElementById("bt_od").value);
-  const oa = parseFloat(document.getElementById("bt_oa").value);
-  const line = [
-    btCsvCell(document.getElementById("h_name").value || "Home"),
-    btCsvCell(document.getElementById("a_name").value || "Away"),
-    g("h_xg"), g("h_xgot"), g("h_xa"), g("h_gp"), g("h_dw"),
-    g("a_xg"), g("a_xgot"), g("a_xa"), g("a_gp"), g("a_dw"),
-    hg, ag,
-    oh>1 ? oh : "", od>1 ? od : "", oa>1 ? oa : ""
-  ].join(",");
-  const ta = document.getElementById("bt_data");
-  if(!ta.value.trim()) ta.value = BT_HEADER;
-  ta.value = ta.value.replace(/\s+$/,"") + "\n" + line;
-  msgEl.textContent = "Row added — press Run backtest to score it.";
-}
-
 document.querySelectorAll("input").forEach(el=>el.addEventListener("input",calc));
-document.getElementById("bt_run").addEventListener("click", runBacktest);
-document.getElementById("bt_addrow").addEventListener("click", addRowFromForm);
-document.getElementById("bt_sample").addEventListener("click", ()=>{
-  document.getElementById("bt_data").value = SAMPLE_CSV;
-  document.getElementById("bt_msg").textContent = "Sample data loaded (synthetic demonstration rows) — press Run backtest.";
-});
-document.getElementById("bt_clear").addEventListener("click", ()=>{
-  document.getElementById("bt_data").value = "";
-  document.getElementById("bt_results").style.display = "none";
-  document.getElementById("bt_msg").textContent = "";
-});
-document.getElementById("bt_upload").addEventListener("click", ()=>document.getElementById("bt_file").click());
-document.getElementById("bt_file").addEventListener("change", e=>{
-  const f = e.target.files && e.target.files[0];
-  if(!f) return;
-  const rd = new FileReader();
-  rd.onload = ()=>{
-    document.getElementById("bt_data").value = rd.result;
-    document.getElementById("bt_msg").textContent = "Loaded "+f.name+" — press Run backtest.";
-  };
-  rd.readAsText(f);
-});
-
-// Seed the harness with the sample dataset and score it once so the section is alive on load.
-document.getElementById("bt_data").value = SAMPLE_CSV;
-runBacktest();
 calc();
 </script>
 </body>
