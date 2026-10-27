@@ -48,6 +48,12 @@
   .scorelist{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;}
   .scorechip{background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:6px 12px; font-size:.85rem;}
   .scorechip b{color:var(--blue);}
+  .strength-bars{display:flex; height:40px; border-radius:10px; overflow:hidden; margin:6px 0; font-weight:700; font-size:.9rem;}
+  .strength-bars div{display:flex; align-items:center; justify-content:center; min-width:42px; transition:width .4s;}
+  .sb-home{background:#1f6f3f;}
+  .sb-away{background:#8a5a1f;}
+  .strength-labels{display:flex; justify-content:space-between; gap:10px; color:var(--muted); font-size:.78rem; margin-bottom:4px;}
+  .strength-labels b{color:var(--text);}
   .lambda-box{display:flex; gap:12px; margin-top:12px;}
   .lambda{flex:1; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:12px; text-align:center;}
   .lambda .v{font-size:1.6rem; font-weight:700;}
@@ -168,6 +174,27 @@
 
     <h2 style="margin-top:22px;">🔢 Score probability matrix (%)</h2>
     <div style="overflow-x:auto;"><table class="matrix" id="matrix"></table></div>
+
+    <h2 style="margin-top:22px;">💪 Team strength index</h2>
+    <label>⚔️ Attack strength <span class="hint">(share of both teams' combined xG + xGOT)</span></label>
+    <div class="strength-bars">
+      <div class="sb-home" id="atk_bar_h">–</div>
+      <div class="sb-away" id="atk_bar_a">–</div>
+    </div>
+    <div class="strength-labels">
+      <span id="atk_lbl_h"></span>
+      <span id="atk_lbl_a" style="text-align:right;"></span>
+    </div>
+
+    <label style="margin-top:14px;">🛡️ Defense strength <span class="hint">(50/50 blend of Goals prevented share &amp; Duels won share)</span></label>
+    <div class="strength-bars">
+      <div class="sb-home" id="def_bar_h">–</div>
+      <div class="sb-away" id="def_bar_a">–</div>
+    </div>
+    <div class="strength-labels">
+      <span id="def_lbl_h"></span>
+      <span id="def_lbl_a" style="text-align:right;"></span>
+    </div>
   </div>
 
   <details open>
@@ -186,6 +213,12 @@
       <li><b>Duels won:</b> the team that wins more physical battles gets a small edge (it controls the game more).</li>
       <li><b>Home advantage:</b> added automatically — home team +12%. You never touch it.</li>
       <li><b>Poisson math:</b> the final expected-goal numbers are turned into the probability of every possible score (0-0, 1-0, 2-1...), and those add up to the win/draw/loss percentages you see.</li>
+    </ul>
+    <p><b>Team strength index</b> (the two split bars under the score matrix) — extra information only, it does <b>not</b> change any prediction above:</p>
+    <ul>
+      <li><b>Attack strength:</b> each team's xG + xGOT shown as a share of both teams' combined xG + xGOT. The two sides always add up to 100%.</li>
+      <li><b>Defense strength:</b> a 50/50 blend of each team's share of the combined Goals prevented and the combined Duels won. Again, the two sides add up to 100%.</li>
+      <li>Read it as matchups: the home attack goes up against the away defense, and vice versa.</li>
     </ul>
     <p><b>Fair odds</b> (purple numbers) = 1 ÷ probability. If a bookmaker offers HIGHER odds than the fair odds, the model sees value. If lower, the market disagrees — be careful.</p>
     <p><b>Remember:</b> this is a guide, not a guarantee. Stats from only 5-6 matches can mislead. Always also check injuries, suspensions and motivation before deciding.</p>
@@ -280,6 +313,35 @@ function calc(){
     html+="</tr>";
   }
   document.getElementById("matrix").innerHTML=html;
+
+  // ---- Team strength index (display only — never changes lambda/Poisson above) ----
+  // Attack: each team's (xG + xGOT) as a share of the two teams' combined total.
+  const hAtk = g("h_xg") + g("h_xgot");
+  const aAtk = g("a_xg") + g("a_xgot");
+  const atkTot = hAtk + aAtk;
+  const hAtkP = atkTot > 0 ? hAtk/atkTot : 0.5;   // 50/50 fallback if all inputs are 0
+
+  // Defense: 50/50 blend of the Goals-prevented share and the Duels-won share.
+  const hGp = g("h_gp"), aGp = g("a_gp");
+  const hDw = g("h_dw"), aDw = g("a_dw");
+  const gpTot = hGp + aGp, dwTot = hDw + aDw;
+  const hGpShare = gpTot > 0 ? hGp/gpTot : 0.5;
+  const hDwShare = dwTot > 0 ? hDw/dwTot : 0.5;
+  const hDefP = (hGpShare + hDwShare) / 2;        // away side is always the complement
+
+  const setStrengthBar = (hid, aid, hp) => {
+    document.getElementById(hid).style.width = (hp*100)+"%";
+    document.getElementById(aid).style.width = ((1-hp)*100)+"%";
+    document.getElementById(hid).textContent = pct(hp);
+    document.getElementById(aid).textContent = pct(1-hp);
+  };
+  setStrengthBar("atk_bar_h", "atk_bar_a", hAtkP);
+  setStrengthBar("def_bar_h", "def_bar_a", hDefP);
+
+  document.getElementById("atk_lbl_h").innerHTML = "<b>"+hName+"</b> · xG+xGOT "+hAtk.toFixed(2);
+  document.getElementById("atk_lbl_a").innerHTML = "<b>"+aName+"</b> · xG+xGOT "+aAtk.toFixed(2);
+  document.getElementById("def_lbl_h").innerHTML = "<b>"+hName+"</b> · Goals prevented "+hGp.toFixed(2)+" · Duels "+hDw.toFixed(1);
+  document.getElementById("def_lbl_a").innerHTML = "<b>"+aName+"</b> · Goals prevented "+aGp.toFixed(2)+" · Duels "+aDw.toFixed(1);
 }
 
 function resetDefaults(){
