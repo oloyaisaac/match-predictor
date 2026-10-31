@@ -63,3 +63,21 @@ test('team names are escaped in HTML and negative goals prevented yield valid ba
   assert.ok(!e.def_lbl_h.innerHTML.includes('<img'));
   assert.ok(parseFloat(e.def_bar_h.textContent) >= 0 && parseFloat(e.def_bar_h.textContent) <= 100);
 });
+
+
+test('goals prevented accepts values from -50 to 50 for either team', () => {
+  const { elements: e, panels, calc } = app();
+  for (const id of ['h_gp', 'a_gp']) {
+    const original = e[id].value;
+    for (const value of ['-50', '-22', '50']) {
+      e[id].value = value; calc();
+      assert.equal(panels['.results'].hidden, false, `${id}: ${value}`);
+    }
+    for (const value of ['-50.01', '50.01']) {
+      e[id].value = value; calc();
+      assert.equal(panels['.results'].hidden, true, `${id}: ${value}`);
+      assert.match(e.validation_error.textContent, /between -50 and 50/);
+    }
+    e[id].value = original; calc();
+  }
+});
