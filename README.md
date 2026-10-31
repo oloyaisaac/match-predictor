@@ -50,7 +50,7 @@ shrunk = (n × raw + k × league_average) ÷ (n + k)
 - `k = 8` is the fixed prior weight. At n = 6 the league average carries ~57% of the weight;
   by n = 20 that falls to ~29%, so mature-season data is trusted more.
 - Edit the five league averages when predicting in a stronger or weaker league; the blank/invalid
-  sample-size setting safely falls back to 6.
+  sample size must be a whole number between 1 and 38. Invalid or blank inputs show an error instead of a prediction.
 
 **Defensive index** — each team's shrunk Goals prevented and Duels won are expressed relative
 to the league averages and blended 50/50, then clamped to 0.60–1.60 to stop tiny-sample extremes:
@@ -73,7 +73,7 @@ the expected-goals or Poisson results above.
 - **Attack strength** — each team's `(xG + xGOT)` as a share of both teams' combined
   `(xG + xGOT)`, shown as a percentage. The two sides always add up to 100%.
 - **Defense strength** — a 50/50 blend of each team's share of the combined
-  Goals prevented and the combined Duels won. The two sides also add up to 100%.
+  Goals prevented and the combined Duels won. Negative goals-prevented values are shifted equally so the lowest is zero before calculating shares. The two sides also add up to 100%.
 
 Read the four numbers as the two matchups: home attack vs away defense, and
 away attack vs home defense. If all inputs in a pair are zero, the bar falls back to 50/50.
@@ -88,3 +88,5 @@ Or use it online via GitHub Pages (if enabled): `https://oloyaisaac.github.io/ma
 
 Educational tool. Probabilities are estimates based on small samples (5-6 matches), not
 guarantees. Always also check injuries, suspensions and team news. Bet responsibly or not at all.
+
+Input ranges: xG, xGOT and xA 0–10; goals prevented −10–10; duels won 0–200. League xA and defensive averages must be positive (at least 0.01). Predictions are withheld if inputs imply more than 20 expected goals for either team.
