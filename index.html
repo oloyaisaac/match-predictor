@@ -311,7 +311,7 @@ function validateInputs(){
   const fields = [
     ...['h','a'].flatMap(side => [
       [`${side}_xg`, 0, 10], [`${side}_xgot`, 0, 10], [`${side}_xa`, 0, 10],
-      [`${side}_gp`, -10, 10], [`${side}_dw`, 0, 200]
+      [`${side}_gp`, -50, 50], [`${side}_dw`, 0, 200]
     ]),
     ['lg_xg', 0, 10], ['lg_xgot', 0, 10], ['lg_xa', 0.01, 10],
     ['lg_gp', 0.01, 10], ['lg_dw', 0.01, 200], ['lg_n', 1, 38]

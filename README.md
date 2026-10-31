@@ -89,4 +89,4 @@ Or use it online via GitHub Pages (if enabled): `https://oloyaisaac.github.io/ma
 Educational tool. Probabilities are estimates based on small samples (5-6 matches), not
 guarantees. Always also check injuries, suspensions and team news. Bet responsibly or not at all.
 
-Input ranges: xG, xGOT and xA 0–10; goals prevented −10–10; duels won 0–200. League xA and defensive averages must be positive (at least 0.01). Predictions are withheld if inputs imply more than 20 expected goals for either team.
+Input ranges: xG, xGOT and xA 0–10; goals prevented −50–50; duels won 0–200. League xA and defensive averages must be positive (at least 0.01). Predictions are withheld if inputs imply more than 20 expected goals for either team.
