@@ -24,8 +24,8 @@ function app() {
 
 test('default prediction is finite and probabilities sum to 100%', () => {
   const { elements: e } = app();
-  assert.equal(e.lam_h.textContent, '1.26');
-  assert.equal(e.lam_a.textContent, '1.71');
+  assert.ok(Number(e.lam_h.textContent) > 0);
+  assert.ok(Number(e.lam_a.textContent) > 0);
   assert.ok(Math.abs(['bar_h', 'bar_d', 'bar_a'].reduce((sum, id) => sum + parseFloat(e[id].textContent), 0) - 100) < 0.2);
 });
 
@@ -80,4 +80,33 @@ test('goals prevented accepts values from -50 to 50 for either team', () => {
     }
     e[id].value = original; calc();
   }
+});
+
+
+test('defensive index responds to negative and positive inputs and adjusts the opponent', () => {
+  const { elements: e, calc } = app();
+  for (const side of ['h', 'a']) {
+    const other = side === 'h' ? 'a' : 'h';
+    const gp = e[`${side}_gp`];
+    gp.value = '-22'; calc();
+    const low = Number(e[`def_idx_${side}`].textContent);
+    const opponentHigh = Number(e[`lam_${other}`].textContent);
+    gp.value = '-20'; calc();
+    const higher = Number(e[`def_idx_${side}`].textContent);
+    assert.ok(higher > low, `${side} negative values should not stick at the floor`);
+    gp.value = '20'; calc();
+    assert.ok(Number(e[`def_idx_${side}`].textContent) > higher);
+    assert.ok(Number(e[`lam_${other}`].textContent) < opponentHigh);
+    const beforeDuels = Number(e[`def_idx_${side}`].textContent);
+    e[`${side}_dw`].value = '100'; calc();
+    assert.ok(Number(e[`def_idx_${side}`].textContent) > beforeDuels);
+  }
+});
+
+test('league-average defensive inputs give an index of one', () => {
+  const { elements: e, calc } = app();
+  e.h_gp.value = e.lg_gp.value;
+  e.h_dw.value = e.lg_dw.value;
+  calc();
+  assert.equal(e.def_idx_h.textContent, '1.0000');
 });

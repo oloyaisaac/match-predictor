@@ -179,7 +179,7 @@
   <!-- ADJUSTMENT DETAILS -->
   <div class="card adj-card">
     <h2>🧮 Opponent &amp; shrinkage adjustment</h2>
-    <p class="hint" style="margin-top:0;">Each raw stat is shrunk toward the league average, then each attack is divided by the opponent's defensive index (1.00 = average defense). These corrected values are what feed the prediction below.</p>
+    <p class="hint" style="margin-top:0;">Each raw stat is shrunk toward the league average, then each attack is divided by the opponent's defensive index (1.00 = average defense). The defensive index uses goals prevented and duels won; attacking inputs do not change it. The index is smoothly bounded, so extreme values have less influence without being stuck at a hard cutoff.</p>
     <div style="overflow-x:auto;">
       <table class="adj">
         <thead>
@@ -269,7 +269,7 @@
     <ul>
       <li><b>Shrink the sample:</b> 5–6 matches is a tiny, noisy sample. Every entered stat is pulled toward the league average (weight ~57% league average at n = 6, falling to ~29% by n = 20), so a freak hot streak can't dominate the prediction.</li>
       <li><b>Attack base:</b> shrunk xG, xGOT and xA together say how many goals a team "should" score per game.</li>
-      <li><b>Opponent's defense:</b> each team's shrunk Goals prevented and Duels won form a defensive index (1.00 = league average). Your attack is <b>divided</b> by the opponent's index — a 1.20 defense cuts it by ~17%, a 0.80 defense boosts it by 25%. This replaces the old fixed goalkeeper/duel multipliers with a measured, relative adjustment.</li>
+      <li><b>Opponent's defense:</b> each team's shrunk Goals prevented and Duels won form a defensive index (1.00 = league average). Your attack is <b>divided</b> by the opponent's index — a 1.20 defense cuts it by ~17%, a 0.80 defense boosts it by 25%. The index uses a smooth bound of 0.60–1.40, rather than a hard cutoff, to limit extreme inputs. It is a heuristic, not a calibrated measure of defense.</li>
       <li><b>Home advantage:</b> added automatically — home team ×1.12, away team ×0.95. You never touch it.</li>
       <li><b>Poisson math:</b> the final expected-goal numbers are turned into the probability of every possible score (0-0, 1-0, 2-1...), and those add up to the win/draw/loss percentages you see.</li>
     </ul>
@@ -291,8 +291,7 @@
 const HOME_BOOST = 1.12;   // home teams score ~12% more (historical average)
 const AWAY_DROP  = 0.95;   // away teams score ~5% less
 const SHRINK_K   = 8;      // Bayesian prior weight, in "matches" (~xG stabilisation horizon)
-const DEF_MIN    = 0.6;    // defensive index clamp — stops extreme tiny-sample values
-const DEF_MAX    = 1.6;
+const DEF_RANGE  = 0.4;    // smooth bounds: 0.60–1.40 around league average
 
 const defaults = {
   h_name:"Mantova", h_xg:1.48, h_xgot:1.46, h_xa:1.03, h_gp:0.85, h_dw:51.0,
@@ -327,17 +326,16 @@ function validateInputs(){
 }
 function pct(x){ return (x*100).toFixed(1)+"%"; }
 function odds(x){ return x>0.001 ? "fair odds "+(1/x).toFixed(2) : ""; }
-function clamp(x,lo,hi){ return Math.min(hi, Math.max(lo, x)); }
 
 // Bayesian shrinkage: pull a raw small-sample stat toward the league average.
 function shrink(raw, avg, n, k){ return (n*raw + k*avg)/(n+k); }
 
-// Defensive index from the two defensive inputs, each expressed relative to the
-// league average (1.00 = average). 50/50 blend, clamped to sane bounds.
+// Signed deviations handle negative goals prevented without a hard cutoff.
+// asinh reduces extreme inputs; tanh smoothly limits their impact on predictions.
 function defensiveIndex(gpS, dwS, avgGp, avgDw){
-  const gi = avgGp > 0 ? gpS/avgGp : 1;
-  const di = avgDw > 0 ? dwS/avgDw : 1;
-  return clamp(0.5*gi + 0.5*di, DEF_MIN, DEF_MAX);
+  const gpDeviation = Math.asinh((gpS - avgGp) / Math.max(avgGp, 1));
+  const duelDeviation = Math.asinh((dwS - avgDw) / avgDw);
+  return 1 + DEF_RANGE * Math.tanh((gpDeviation + duelDeviation) / 2);
 }
 
 // Expected goals from SHRUNK attacking stats and the OPPONENT's defensive index.
@@ -468,12 +466,12 @@ function calc(){
     `<td><span class="raw">${r[3].toFixed(r[5])}</span><span class="arrow">→</span><b>${r[4].toFixed(r[5])}</b></td></tr>`
   ).join("");
 
-  document.getElementById("def_idx_h").textContent = defH.toFixed(2);
-  document.getElementById("def_idx_a").textContent = defA.toFixed(2);
+  document.getElementById("def_idx_h").textContent = defH.toFixed(4);
+  document.getElementById("def_idx_a").textContent = defA.toFixed(4);
   document.getElementById("def_idx_h_l").textContent = hName+" defensive index";
   document.getElementById("def_idx_a_l").textContent = aName+" defensive index";
-  document.getElementById("def_idx_h_s").textContent = aName+"'s attack ÷ "+defH.toFixed(2)+" (×"+(1/defH).toFixed(2)+")";
-  document.getElementById("def_idx_a_s").textContent = hName+"'s attack ÷ "+defA.toFixed(2)+" (×"+(1/defA).toFixed(2)+")";
+  document.getElementById("def_idx_h_s").textContent = aName+"'s attack ÷ "+defH.toFixed(4)+" (×"+(1/defH).toFixed(4)+")";
+  document.getElementById("def_idx_a_s").textContent = hName+"'s attack ÷ "+defA.toFixed(4)+" (×"+(1/defA).toFixed(4)+")";
 
   // ---- Team strength index (descriptive, raw inputs — never changes the math above) ----
   const hAtk = raw.h.xg + raw.h.xgot;
