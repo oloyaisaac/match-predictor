@@ -52,12 +52,21 @@ shrunk = (n × raw + k × league_average) ÷ (n + k)
 - Edit the five league averages when predicting in a stronger or weaker league; the blank/invalid
   sample size must be a whole number between 1 and 38. Invalid or blank inputs show an error instead of a prediction.
 
-**Defensive index** — each team's shrunk Goals prevented and Duels won are expressed relative
-to the league averages and blended 50/50, then clamped to 0.60–1.60 to stop tiny-sample extremes:
+**Defensive index** — the shrunk Goals prevented and Duels won are compared with their
+league averages using signed deviations. A smooth bound limits extreme inputs without the
+old hard cutoff that made the index stick at 0.60 (or 1.60). An index of 1.00 still
+represents league-average inputs. The formula is a heuristic, not a calibrated model:
 
 ```
-def_index = 0.5 × (shrunk_GP ÷ avg_GP) + 0.5 × (shrunk_duels ÷ avg_duels)
+gp_deviation = asinh((shrunk_GP − avg_GP) ÷ max(avg_GP, 1))
+duel_deviation = asinh((shrunk_duels − avg_duels) ÷ avg_duels)
+def_index = 1 + 0.4 × tanh((gp_deviation + duel_deviation) ÷ 2)
 ```
+
+The index stays between 0.60 and 1.40 and responds gradually to changes in either defensive
+input. Very small changes can still be hidden by rounding; the index is shown to four decimal
+places. Attacking inputs don't change the defensive index. Stats and league averages must
+use comparable units (for example, both per match).
 
 Each attack is then divided by the *opponent's* index. This replaces the old fixed
 goalkeeper/duel multipliers with a single measured, relative adjustment. The **adjustment
