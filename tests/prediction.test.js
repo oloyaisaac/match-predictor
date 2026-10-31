@@ -1,0 +1,65 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function app() {
+  const html = fs.readFileSync('index.html', 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const elements = {};
+  for (const match of html.matchAll(/<input\b[^>]*\bid="([^"]+)"[^>]*>/g)) {
+    const value = match[0].match(/\bvalue="([^"]*)"/);
+    elements[match[1]] = { value: value ? value[1] : '', style: {}, addEventListener() {} };
+  }
+  const panels = { '.adj-card': {}, '.results': {} };
+  const document = {
+    getElementById(id) { return elements[id] ||= { style: {} }; },
+    querySelector(selector) { return panels[selector]; },
+    querySelectorAll() { return []; }
+  };
+  const context = vm.createContext({ document });
+  vm.runInContext(script, context);
+  return { elements, panels, calc: () => vm.runInContext('calc()', context) };
+}
+
+test('default prediction is finite and probabilities sum to 100%', () => {
+  const { elements: e } = app();
+  assert.equal(e.lam_h.textContent, '1.26');
+  assert.equal(e.lam_a.textContent, '1.71');
+  assert.ok(Math.abs(['bar_h', 'bar_d', 'bar_a'].reduce((sum, id) => sum + parseFloat(e[id].textContent), 0) - 100) < 0.2);
+});
+
+test('invalid inputs hide predictions and recover when corrected', () => {
+  const { elements: e, panels, calc } = app();
+  for (const [id, value] of [['lg_xa', '0'], ['h_xg', ''], ['h_dw', '-1'], ['lg_n', '2.5']]) {
+    const old = e[id].value;
+    e[id].value = value; calc();
+    assert.equal(panels['.results'].hidden, true, id);
+    assert.ok(e.validation_error.textContent);
+    e[id].value = old; calc();
+    assert.equal(panels['.results'].hidden, false, id);
+  }
+});
+
+test('high valid rates include the score tails and use correct over probability', () => {
+  const { elements: e, calc } = app();
+  e.h_xg.value = '10'; e.h_xgot.value = '10'; e.h_xa.value = '2'; e.lg_n.value = '38'; e.a_gp.value = '0'; e.a_dw.value = '10';
+  calc();
+  const lh = Number(e.lam_h.textContent), la = Number(e.lam_a.textContent);
+  assert.ok(lh > 8);
+  assert.ok(parseFloat(e.st_o25.textContent) > 99);
+  assert.ok(parseFloat(e.st_u25.textContent) < 1);
+  assert.ok(Number.isFinite(lh + la));
+  e.lg_xa.value = '0.01'; calc();
+  assert.equal(e.validation_error.hidden, false);
+});
+
+test('team names are escaped in HTML and negative goals prevented yield valid bars', () => {
+  const { elements: e, calc } = app();
+  e.h_name.value = '<img src=x onerror=alert(1)>';
+  e.h_gp.value = '-2'; e.a_gp.value = '1'; calc();
+  assert.ok(!e.matrix.innerHTML.includes('<img'));
+  assert.ok(!e.atk_lbl_h.innerHTML.includes('<img'));
+  assert.ok(!e.def_lbl_h.innerHTML.includes('<img'));
+  assert.ok(parseFloat(e.def_bar_h.textContent) >= 0 && parseFloat(e.def_bar_h.textContent) <= 100);
+});

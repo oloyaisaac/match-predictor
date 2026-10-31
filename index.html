@@ -69,6 +69,8 @@
   .settings-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:6px;}
   @media(max-width:700px){.settings-grid{grid-template-columns:repeat(2,1fr);}}
   .adj-card{margin-top:18px;}
+  .error{margin-top:18px; color:#ffb4a9; background:#382020; border:1px solid #b85c50; border-radius:10px; padding:12px;}
+  [hidden]{display:none !important;}
   table.adj{border-collapse:collapse; width:100%; margin-top:8px; font-size:.8rem;}
   table.adj th, table.adj td{border:1px solid var(--border); padding:7px 9px; text-align:center;}
   table.adj th{background:var(--panel2); color:var(--muted); font-weight:600;}
@@ -172,6 +174,8 @@
     </div>
   </details>
 
+  <div id="validation_error" class="error" role="alert" hidden></div>
+
   <!-- ADJUSTMENT DETAILS -->
   <div class="card adj-card">
     <h2>🧮 Opponent &amp; shrinkage adjustment</h2>
@@ -241,7 +245,7 @@
       <span id="atk_lbl_a" style="text-align:right;"></span>
     </div>
 
-    <label style="margin-top:14px;">🛡️ Defense strength <span class="hint">(50/50 blend of Goals prevented share &amp; Duels won share, raw inputs)</span></label>
+    <label style="margin-top:14px;">🛡️ Defense strength <span class="hint">(50/50 blend of Goals prevented share &amp; Duels won share; negative goals prevented values are shifted equally to zero)</span></label>
     <div class="strength-bars">
       <div class="sb-home" id="def_bar_h">–</div>
       <div class="sb-away" id="def_bar_a">–</div>
@@ -272,7 +276,7 @@
     <p><b>Team strength index</b> (the two split bars under the score matrix) — descriptive only, calculated from the raw inputs; it does <b>not</b> change any prediction:</p>
     <ul>
       <li><b>Attack strength:</b> each team's xG + xGOT shown as a share of both teams' combined xG + xGOT. The two sides always add up to 100%.</li>
-      <li><b>Defense strength:</b> a 50/50 blend of each team's share of the combined Goals prevented and the combined Duels won. Again, the two sides add up to 100%.</li>
+      <li><b>Defense strength:</b> a 50/50 blend of each team's share of the combined Goals prevented and the combined Duels won. If goals prevented is negative, both values are shifted equally until the lowest is zero. The two sides add up to 100%.</li>
       <li>Read it as matchups: the home attack goes up against the away defense, and vice versa.</li>
     </ul>
     <p><b>Fair odds</b> (purple numbers) = 1 ÷ probability. If a bookmaker offers HIGHER odds than the fair odds, the model sees value. If lower, the market disagrees — be careful.</p>
@@ -296,8 +300,31 @@ const defaults = {
   lg_xg:1.35, lg_xgot:1.30, lg_xa:1.10, lg_gp:1.00, lg_dw:50.0, lg_n:6
 };
 
-function poisson(k,lam){ let f=1; for(let i=2;i<=k;i++) f*=i; return Math.pow(lam,k)*Math.exp(-lam)/f; }
-function g(id){ return parseFloat(document.getElementById(id).value)||0; }
+function poisson(k,lam){ let p=Math.exp(-lam); for(let i=1;i<=k;i++) p*=lam/i; return p; }
+function g(id){ return Number(document.getElementById(id).value); }
+function escapeHTML(s){
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+}
+
+// Reject incomplete and implausible values instead of silently predicting from them.
+function validateInputs(){
+  const fields = [
+    ...['h','a'].flatMap(side => [
+      [`${side}_xg`, 0, 10], [`${side}_xgot`, 0, 10], [`${side}_xa`, 0, 10],
+      [`${side}_gp`, -10, 10], [`${side}_dw`, 0, 200]
+    ]),
+    ['lg_xg', 0, 10], ['lg_xgot', 0, 10], ['lg_xa', 0.01, 10],
+    ['lg_gp', 0.01, 10], ['lg_dw', 0.01, 200], ['lg_n', 1, 38]
+  ];
+  for(const [id, min, max] of fields){
+    const el = document.getElementById(id);
+    const value = Number(el.value);
+    if(el.value.trim() === '' || !Number.isFinite(value) || value < min || value > max || (id === 'lg_n' && !Number.isInteger(value))){
+      return `${id.replace(/_/g, ' ')} must be ${id === 'lg_n' ? 'a whole number ' : ''}between ${min} and ${max}.`;
+    }
+  }
+  return '';
+}
 function pct(x){ return (x*100).toFixed(1)+"%"; }
 function odds(x){ return x>0.001 ? "fair odds "+(1/x).toFixed(2) : ""; }
 function clamp(x,lo,hi){ return Math.min(hi, Math.max(lo, x)); }
@@ -325,14 +352,19 @@ function lambda(xg, xgot, xa, leagueXA, oppDef, isHome){
 }
 
 function calc(){
+  const error = validateInputs();
+  const errorBox = document.getElementById("validation_error");
+  errorBox.textContent = error;
+  errorBox.hidden = !error;
+  document.querySelector('.adj-card').hidden = !!error;
+  document.querySelector('.results').hidden = !!error;
+  if(error) return;
   const hName = document.getElementById("h_name").value || "Home";
   const aName = document.getElementById("a_name").value || "Away";
 
-  // League settings (guarded so bad/blank settings can never break the math).
+  // Inputs have been validated before calculating.
   const avg = { xg:g("lg_xg"), xgot:g("lg_xgot"), xa:g("lg_xa"), gp:g("lg_gp"), dw:g("lg_dw") };
-  let n = parseInt(document.getElementById("lg_n").value, 10);
-  if(!isFinite(n) || n < 1) n = 6;
-  n = clamp(n, 1, 38);
+  const n = g("lg_n");
 
   // ---- 1) Shrink every raw input toward the league average ----
   const raw = {
@@ -360,22 +392,34 @@ function calc(){
   const lh = lambda(S.h.xg, S.h.xgot, S.h.xa, avg.xa, defA, true);
   const la = lambda(S.a.xg, S.a.xgot, S.a.xa, avg.xa, defH, false);
 
+  if(!Number.isFinite(lh) || !Number.isFinite(la) || lh > 20 || la > 20){
+    errorBox.textContent = "These inputs produce more than 20 expected goals for a team. Check the team stats and league averages.";
+    errorBox.hidden = false;
+    document.querySelector('.adj-card').hidden = true;
+    document.querySelector('.results').hidden = true;
+    return;
+  }
   document.getElementById("lam_h").textContent = lh.toFixed(2);
   document.getElementById("lam_a").textContent = la.toFixed(2);
   document.getElementById("lam_h_l").textContent = hName+" expected goals";
   document.getElementById("lam_a_l").textContent = aName+" expected goals";
 
-  const MAX = 8;
-  let pH=0,pD=0,pA=0,pO25=0,pBTTS=0;
+  // Include enough of both Poisson tails for accurate win/draw/loss and top scores.
+  const maxLambda = Math.max(lh, la);
+  const MAX = Math.ceil(maxLambda + 12 * Math.sqrt(maxLambda) + 20);
+  let pH=0,pD=0,pA=0;
   const M=[];
+  const homePoisson = Array.from({length:MAX+1}, (_, i) => poisson(i,lh));
+  const awayPoisson = Array.from({length:MAX+1}, (_, i) => poisson(i,la));
   for(let i=0;i<=MAX;i++){ M[i]=[]; for(let j=0;j<=MAX;j++){
-    const p = poisson(i,lh)*poisson(j,la);
+    const p = homePoisson[i]*awayPoisson[j];
     M[i][j]=p;
     if(i>j)pH+=p; else if(i===j)pD+=p; else pA+=p;
-    if(i+j>2.5)pO25+=p;
-    if(i>0&&j>0)pBTTS+=p;
   }}
   const tot=pH+pD+pA; pH/=tot;pD/=tot;pA/=tot;
+  const sum = lh + la;
+  const pO25 = 1 - Math.exp(-sum)*(1 + sum + sum*sum/2);
+  const pBTTS = (1 - Math.exp(-lh))*(1 - Math.exp(-la));
 
   document.getElementById("bar_h").style.width=(pH*100)+"%";
   document.getElementById("bar_d").style.width=(pD*100)+"%";
@@ -397,7 +441,7 @@ function calc(){
     .map(s=>`<div class="scorechip"><b>${s.i}–${s.j}</b> &nbsp;${pct(s.p)}</div>`).join("");
 
   const SHOW=6;
-  let html="<tr><th>"+hName+" \\ "+aName+"</th>";
+  let html="<tr><th>"+escapeHTML(hName)+" \\ "+escapeHTML(aName)+"</th>";
   for(let j=0;j<=SHOW;j++)html+="<th>"+j+"</th>"; html+="</tr>";
   for(let i=0;i<=SHOW;i++){
     html+="<tr><th>"+i+"</th>";
@@ -439,8 +483,10 @@ function calc(){
 
   const hGp = raw.h.gp, aGp = raw.a.gp;
   const hDw = raw.h.dw, aDw = raw.a.dw;
-  const gpTot = hGp + aGp, dwTot = hDw + aDw;
-  const hGpShare = gpTot > 0 ? hGp/gpTot : 0.5;
+  // Shift both values equally when goals prevented is negative, so shares stay valid.
+  const gpShift = Math.max(0, -hGp, -aGp);
+  const gpTot = hGp + aGp + 2*gpShift, dwTot = hDw + aDw;
+  const hGpShare = gpTot > 0 ? (hGp + gpShift)/gpTot : 0.5;
   const hDwShare = dwTot > 0 ? hDw/dwTot : 0.5;
   const hDefP = (hGpShare + hDwShare) / 2;
 
@@ -453,10 +499,10 @@ function calc(){
   setStrengthBar("atk_bar_h", "atk_bar_a", hAtkP);
   setStrengthBar("def_bar_h", "def_bar_a", hDefP);
 
-  document.getElementById("atk_lbl_h").innerHTML = "<b>"+hName+"</b> · xG+xGOT "+hAtk.toFixed(2);
-  document.getElementById("atk_lbl_a").innerHTML = "<b>"+aName+"</b> · xG+xGOT "+aAtk.toFixed(2);
-  document.getElementById("def_lbl_h").innerHTML = "<b>"+hName+"</b> · Goals prevented "+hGp.toFixed(2)+" · Duels "+hDw.toFixed(1);
-  document.getElementById("def_lbl_a").innerHTML = "<b>"+aName+"</b> · Goals prevented "+aGp.toFixed(2)+" · Duels "+aDw.toFixed(1);
+  document.getElementById("atk_lbl_h").innerHTML = "<b>"+escapeHTML(hName)+"</b> · xG+xGOT "+hAtk.toFixed(2);
+  document.getElementById("atk_lbl_a").innerHTML = "<b>"+escapeHTML(aName)+"</b> · xG+xGOT "+aAtk.toFixed(2);
+  document.getElementById("def_lbl_h").innerHTML = "<b>"+escapeHTML(hName)+"</b> · Goals prevented "+hGp.toFixed(2)+" · Duels "+hDw.toFixed(1);
+  document.getElementById("def_lbl_a").innerHTML = "<b>"+escapeHTML(aName)+"</b> · Goals prevented "+aGp.toFixed(2)+" · Duels "+aDw.toFixed(1);
 }
 
 function resetDefaults(){
