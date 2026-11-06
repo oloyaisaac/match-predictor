@@ -29,6 +29,20 @@ test('default prediction is finite and probabilities sum to 100%', () => {
   assert.ok(Math.abs(['bar_h', 'bar_d', 'bar_a'].reduce((sum, id) => sum + parseFloat(e[id].textContent), 0) - 100) < 0.2);
 });
 
+test('the app stays self-contained, so "works offline" keeps being true', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  const external = [...html.matchAll(/(?:src|href)="(?:https?:)?\/\/[^"]*"/g)].map((m) => m[0]);
+  assert.deepEqual(external, [], 'index.html must not reference external resources');
+  assert.doesNotMatch(html, /\bimport\s*\(|\bfrom\s+['"]https?:/, 'no remote imports');
+});
+
+test('index.html has exactly one inline script, which is what the harness evaluates', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  const scripts = html.match(/<script\b/g) || [];
+  assert.equal(scripts.length, 1, 'app() evaluates a single inline <script>; a second one would go untested');
+  assert.match(html, /<title>[^<]+<\/title>/, 'index.html should carry a page title');
+});
+
 test('invalid inputs hide predictions and recover when corrected', () => {
   const { elements: e, panels, calc } = app();
   for (const [id, value] of [['lg_xa', '0'], ['h_xg', ''], ['h_dw', '-1'], ['lg_n', '2.5']]) {
