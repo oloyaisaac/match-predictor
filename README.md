@@ -91,8 +91,14 @@ away attack vs home defense. If all inputs in a pair are zero, the bar falls bac
 
 Just open `index.html` in any browser — no installation, no internet needed, zero dependencies.
 
-The repository also builds to GitHub Pages, so `https://oloyaisaac.github.io/match-predictor/`
-serves the same file. (While the repository is private, that URL is only visible to you.)
+The file is also ready to deploy to GitHub Pages — Settings → Pages → Deploy from
+branch `main` serves it at `https://oloyaisaac.github.io/match-predictor/`.
+
+Pages is **not enabled on this repository at the moment** (GitHub reports
+`has_pages: false`; a successful deployment ran on 18 October, but nothing serves
+today). While the repository is private, Pages from a private repository also
+requires a paid plan, so the URL only goes live once Pages is enabled — and, for a
+private repository, once the plan allows it.
 
 ## 🧪 Tests
 
