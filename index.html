@@ -511,5 +511,18 @@ function resetDefaults(){
 document.querySelectorAll("input").forEach(el=>el.addEventListener("input",calc));
 calc();
 </script>
+<nav class="experiment-menu" aria-label="Research menu">
+  <details>
+    <summary aria-label="Open research menu">☰</summary>
+    <a href="research.html">Experimental strategy &amp; backtest →</a>
+  </details>
+</nav>
+<style>
+.experiment-menu{position:fixed;right:12px;top:10px;z-index:20}
+.experiment-menu details{margin:0;padding:0;background:#161b22;border:1px solid #2d3645;border-radius:8px;box-shadow:0 4px 16px #0008}
+.experiment-menu summary{padding:8px 14px;cursor:pointer;list-style:none;font-size:1.25rem}
+.experiment-menu summary::-webkit-details-marker{display:none}
+.experiment-menu a{display:block;padding:10px 14px;color:#58a6ff;max-width:240px;font-size:.85rem}
+</style>
 </body>
 </html>
