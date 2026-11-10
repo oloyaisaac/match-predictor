@@ -111,3 +111,13 @@ explains the warm-up, assumptions, missing odds, and risks. Verify data-provider
 before using any data commercially; a free download is not necessarily licensed for resale.
 
 Run automated checks with `node --test tests/*.test.js`.
+
+## Experimental match strategy
+
+The corner menu also links to a separate upcoming-match strategy. Enter league home/away
+scoring averages, each team's venue-specific goals scored and conceded per game, and
+optionally complete sets of decimal bookmaker odds. A shrinkage-based goal model estimates
+1X2, over/under 2.5 and BTTS, and compares its probabilities against margin-adjusted odds.
+All entry is manual; links to free data sources are provided, subject to their terms.
+The model and its fixed opportunity filters are experimental, uncalibrated, and not proof
+of profitability. It does not replace or change the original calculator.
