@@ -118,6 +118,6 @@ The corner menu also links to a separate upcoming-match strategy. Enter league h
 scoring averages, each team's venue-specific goals scored and conceded per game, and
 optionally complete sets of decimal bookmaker odds. A shrinkage-based goal model estimates
 1X2, over/under 2.5 and BTTS, and compares its probabilities against margin-adjusted odds.
-All entry is manual; links to free data sources are provided, subject to their terms.
+The experimental strategy can load upcoming fixtures and refresh live score/status from ESPN's public scoreboard endpoint for a fixed set of competitions (unofficial/community feed; coverage and availability can vary). Selecting a scheduled fixture is only a team reference. League and venue-specific team goal rates and bookmaker odds remain manually entered; no odds are fetched. The Poisson strategy is pre-match only and must not be used to interpret in-play states. The fixture feed is not guaranteed real-time or suitable for betting decisions.
 The model and its fixed opportunity filters are experimental, uncalibrated, and not proof
 of profitability. It does not replace or change the original calculator.
