@@ -99,3 +99,15 @@ Educational tool. Probabilities are estimates based on small samples (5-6 matche
 guarantees. Always also check injuries, suspensions and team news. Bet responsibly or not at all.
 
 Input ranges: xG, xGOT and xA 0–10; goals prevented −50–50; duels won 0–200. League xA and defensive averages must be positive (at least 0.01). Predictions are withheld if inputs imply more than 20 expected goals for either team.
+
+## Experimental strategy lab
+
+The corner menu links to a separate, browser-only historical backtest; it does not replace
+the original predictor. Upload historical CSV files as described in the lab. It tests an
+independent goal-rate Poisson baseline using only prior dates, with 1X2, total goals and
+BTTS probability scores and simulated bets when compatible odds are present. No live feed,
+payment system, validated betting edge or commercial data license is included. The lab
+explains the warm-up, assumptions, missing odds, and risks. Verify data-provider terms
+before using any data commercially; a free download is not necessarily licensed for resale.
+
+Run automated checks with `node --test tests/*.test.js`.
