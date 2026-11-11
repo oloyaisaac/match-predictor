@@ -89,7 +89,7 @@
       <label>Service Price Example <input type="text" id="bService" placeholder="Knotless 80k, Fade 40k"></label>
       <button type="submit" class="btn btn-primary">Request Demo → Isaac will WhatsApp you</button>
       <p id="bookMsg" class="msg"></p>
-      <p class="small">Or WhatsApp directly: <a href="https://wa.me/256000000000" target="_blank">Isaac — BizFlow Uganda</a> • isaacvendeta1@gmail.com</p>
+      <p class="small">Or WhatsApp directly: <a id="waLink" href="https://wa.me/256000000000" target="_blank">Isaac — BizFlow Uganda</a> • isaacvendeta1@gmail.com</p>
     </form>
     <div class="guarantee">
       <h3>What happens after you book?</h3>
@@ -107,19 +107,62 @@
 </footer>
 
 <script>
+/* ============================================================
+   BIZFLOW CONFIG — edit these two lines only, then redeploy.
+   1) WHATSAPP_NUMBER: your number with country code, digits only.
+      Uganda example: 256772123456  (no +, no leading 0)
+   2) APPS_SCRIPT_URL: the /exec URL from Extensions > Apps Script
+      > Deploy > New deployment > Web app. Leave '' until ready.
+   ============================================================ */
+const CONFIG = {
+  WHATSAPP_NUMBER: '256000000000',   // <-- CHANGE THIS
+  APPS_SCRIPT_URL: ''                // <-- paste /exec URL when deployed
+};
+
+const isPlaceholder = !CONFIG.WHATSAPP_NUMBER || CONFIG.WHATSAPP_NUMBER === '256000000000';
+
+// Keep the visible WhatsApp link in sync with CONFIG (hides if not set yet)
+(function syncWaLink(){
+  const a = document.getElementById('waLink');
+  if (!a) return;
+  if (isPlaceholder) {
+    a.removeAttribute('href');
+    a.style.opacity = '.55';
+    a.style.pointerEvents = 'none';
+    a.textContent = 'WhatsApp coming online — email works now';
+  } else {
+    a.href = `https://wa.me/${CONFIG.WHATSAPP_NUMBER}`;
+    a.textContent = 'Isaac — BizFlow Uganda';
+  }
+})();
+
 document.getElementById('bookingForm').addEventListener('submit', function(e){
   e.preventDefault();
   const name = document.getElementById('bName').value;
   const phone = document.getElementById('bPhone').value;
+  const service = document.getElementById('bService').value;
+  const day = document.getElementById('bDay').value;
   const msg = document.getElementById('bookMsg');
-  // In production, this posts to Supabase/Apps Script that writes to Sheets + Calendar + Gmail
-  // For now, open WhatsApp + mailto as fallback
-  const text = encodeURIComponent(`Hi Isaac, I'm ${name} (${phone}) — interested in BizFlow Autopilot 50k setup + 100k/mo. Can we do demo?`);
-  window.open(`https://wa.me/256000000000?text=${text}`, '_blank');
+  const text = encodeURIComponent(`Hi Isaac, I'm ${name} (${phone}) — interested in BizFlow Autopilot 50k setup + 100k/mo. Service: ${service || 'n/a'}. Preferred day: ${day}. Can we do a demo?`);
+
+  // 1) Save to Sheets + create Calendar event (silent, no popup)
+  if (CONFIG.APPS_SCRIPT_URL) {
+    fetch(CONFIG.APPS_SCRIPT_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: {'Content-Type': 'text/plain;charset=utf-8'},
+      body: JSON.stringify({name, phone, service, day})
+    }).catch(()=>{});
+  }
+
+  // 2) Open WhatsApp only if a real number is configured
+  if (!isPlaceholder) window.open(`https://wa.me/${CONFIG.WHATSAPP_NUMBER}?text=${text}`, '_blank');
+
+  // 3) Always fall back to email — this never fails
   window.location.href = `mailto:isaacvendeta1@gmail.com?subject=Demo Request - ${encodeURIComponent(name)}&body=${text}`;
-  msg.textContent = "✅ Opening WhatsApp + Email — if pop-up blocked, email isaacvendeta1@gmail.com directly with your salon name & phone.";
-  // Log to Google Sheets via Apps Script (you will add Web App URL here)
-  // fetch('YOUR_APPS_SCRIPT_WEBAPP_URL', {method:'POST', body: JSON.stringify({name, phone, service: document.getElementById('bService').value})})
+  msg.textContent = isPlaceholder
+    ? "✅ Opening your email app — send it and Isaac replies within the hour. (WhatsApp button goes live shortly.)"
+    : "✅ Opening WhatsApp + email. If nothing opens, email isaacvendeta1@gmail.com with your salon name & phone.";
 });
 </script>
 </body>
