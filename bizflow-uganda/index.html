@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BizFlow Uganda — Inbox & Booking Autopilot for Salons</title>
+<meta name="description" content="Never miss a customer again. Auto-reply in 2 mins, booking page to Calendar, lead tracker in Sheets. 50k UGX setup, 100k/month. Kampala.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="container nav">
+    <div class="logo">BizFlow Uganda<span> Inbox & Booking Autopilot</span></div>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#pricing">Pricing</a>
+      <a href="dashboard.html">Demo Dashboard</a>
+      <a class="btn" href="#book">Book Demo</a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero container">
+  <div class="hero-text">
+    <span class="badge">Built for Kampala Salons • Spas • Studios • Clinics</span>
+    <h1>Never miss a <br><span>customer message</span> again.</h1>
+    <p>Every WhatsApp/IG inquiry gets an <b>instant reply in 2 mins</b>, a 1-click booking page that blocks your Calendar, and every lead auto-saved to a Google Sheet. Lives on <b>YOUR Gmail & Calendar</b> — not a foreign app.</p>
+    <div class="cta">
+      <a href="#book" class="btn btn-primary">Get 14-Day Guarantee Demo →</a>
+      <a href="dashboard.html" class="btn btn-ghost">See Live Tracker Demo</a>
+    </div>
+    <div class="trust">
+      <span>✓ 50,000 UGX setup</span><span>✓ 100,000 UGX/month</span><span>✓ 3-Day Install</span><span>✓ Cancel anytime</span>
+    </div>
+  </div>
+  <div class="hero-card">
+    <div class="card-header">Live Lead Tracker — Today</div>
+    <div class="kpis">
+      <div><b>34</b><span>Inquiries</span></div><div><b>21</b><span>Booked</span></div><div><b>1.8M</b><span>UGX booked</span></div>
+    </div>
+    <table>
+      <tr><th>Client</th><th>Service</th><th>Status</th></tr>
+      <tr><td>Sarah N.</td><td>Knotless Braids</td><td class="pill new">New — auto-replied</td></tr>
+      <tr><td>John O.</td><td>Fade + Beard</td><td class="pill booked">Booked — 3pm</td></tr>
+      <tr><td>Aisha K.</td><td>Bridal Trial</td><td class="pill follow">Follow-up due</td></tr>
+    </table>
+    <a href="dashboard.html" class="link">Open full dashboard →</a>
+  </div>
+</section>
+
+<section id="how" class="container features">
+  <h2>What you get — your own system</h2>
+  <div class="grid">
+    <div class="feat"><h3>⚡ Smart Auto-Reply</h3><p>Every new DM/WhatsApp/email gets instant reply: “Hi Sarah, thanks! Want to book braids? [link]” Even when you’re with a client. Luganda/English.</p></div>
+    <div class="feat"><h3>📅 1-Click Booking Page</h3><p>Client picks service, date, time → auto-blocks your Google Calendar → sends confirmation email. No more “are you free Friday?”</p></div>
+    <div class="feat"><h3>📊 Lead Tracker Sheet</h3><p>Every inquiry auto-saved: Name, Phone, Service, Source, Value UGX. Daily view: New, Booked, Lost. No notebook needed.</p></div>
+    <div class="feat"><h3>🔁 Missed Follow-up Nudge</h3><p>No reply in 2 days? You get a nudge + one-click “Sorry we missed you” template. Recover 20% more clients.</p></div>
+    <div class="feat"><h3>📈 Monday Report</h3><p>Every Monday 8am: “Last week: 34 inquiries, 21 booked, 1.8M UGX.” Sent to your Gmail.</p></div>
+    <div class="feat"><h3>🔒 Your Data</h3><p>Lives in YOUR Drive/Sheets/Calendar. We maintain it. Cancel anytime, you keep everything.</p></div>
+  </div>
+</section>
+
+<section id="pricing" class="container pricing">
+  <h2>Simple pricing — 1 client pays your monthly</h2>
+  <div class="pricing-grid">
+    <div class="price-card">
+      <h3>Setup</h3><div class="price">50,000 <span>UGX once</span></div>
+      <ul><li>Connect Gmail + Calendar</li><li>Build booking page on your brand</li><li>Create Lead Tracker + Dashboard</li><li>Import price list (braids, nails...)</li><li>Test + 30-min staff training</li></ul>
+      <a href="#book" class="btn btn-primary">Start Day 1 Tomorrow</a>
+    </div>
+    <div class="price-card featured">
+      <div class="ribbon">Most Popular</div>
+      <h3>Monthly Support</h3><div class="price">100,000 <span>UGX / month</span></div>
+      <ul><li>Maintain auto-replies & Calendar</li><li>Update prices, holidays, hours</li><li>Weekly Monday report</li><li>WhatsApp support (EAT 8am-8pm)</li><li>14-day guarantee: 3 extra bookings or refund</li></ul>
+      <p class="small">Pay via MTN MoMo / Airtel Money. Receipt given. Cancel anytime.</p>
+    </div>
+  </div>
+  <p class="center muted">Example: 1 extra braids client = 80k-120k UGX. 10 missed/week = 3.2M UGX/month lost. This pays for itself in week 1.</p>
+</section>
+
+<section id="book" class="container booking">
+  <h2>Book a 15-min demo</h2>
+  <p class="center">Pick a time — we’ll show you on YOUR phone in 5 mins. No selling, just demo.</p>
+  <div class="book-grid">
+    <form id="bookingForm" class="form">
+      <label>Your Salon Name <input type="text" id="bName" placeholder="e.g. Salon Iremia Bukoto" required></label>
+      <label>Your Phone / WhatsApp <input type="tel" id="bPhone" placeholder="0701 ..." required></label>
+      <label>Preferred Day <select id="bDay"><option>Saturday (recommended)</option><option>Monday</option><option>Tuesday</option></select></label>
+      <label>Service Price Example <input type="text" id="bService" placeholder="Knotless 80k, Fade 40k"></label>
+      <button type="submit" class="btn btn-primary">Request Demo → Isaac will WhatsApp you</button>
+      <p id="bookMsg" class="msg"></p>
+      <p class="small">Or WhatsApp directly: <a href="https://wa.me/256000000000" target="_blank">Isaac — BizFlow Uganda</a> • isaacvendeta1@gmail.com</p>
+    </form>
+    <div class="guarantee">
+      <h3>What happens after you book?</h3>
+      <ol><li>Day 1: We connect your Gmail/Calendar (30 mins of your time)</li><li>Day 2: Test 5 bookings + auto-replies</li><li>Day 3: Go live — start capturing every inquiry</li></ol>
+      <div class="quote">“We were losing 5 clients/week replying late. Now auto-reply books while we work.” — Bukoto salon pilot</div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container footer">
+    <div>© 2026 BizFlow Uganda — Inbox & Booking Autopilot • Kampala • isaacvendeta1@gmail.com</div>
+    <div><a href="dashboard.html">Demo Dashboard</a> • <a href="https://docs.google.com/spreadsheets/d/1cGhRGRYW5RZFXizfxGX03kUb7WqZWLzpqREUQ_ul5Q4">Sheets Tracker</a> • <a href="https://docs.google.com/document/d/1ytlbGYf7bxUHqFXTQyZuzr0aPBalMMgpAOSOliPB6FI">Proposal</a></div>
+  </div>
+</footer>
+
+<script>
+document.getElementById('bookingForm').addEventListener('submit', function(e){
+  e.preventDefault();
+  const name = document.getElementById('bName').value;
+  const phone = document.getElementById('bPhone').value;
+  const msg = document.getElementById('bookMsg');
+  // In production, this posts to Supabase/Apps Script that writes to Sheets + Calendar + Gmail
+  // For now, open WhatsApp + mailto as fallback
+  const text = encodeURIComponent(`Hi Isaac, I'm ${name} (${phone}) — interested in BizFlow Autopilot 50k setup + 100k/mo. Can we do demo?`);
+  window.open(`https://wa.me/256000000000?text=${text}`, '_blank');
+  window.location.href = `mailto:isaacvendeta1@gmail.com?subject=Demo Request - ${encodeURIComponent(name)}&body=${text}`;
+  msg.textContent = "✅ Opening WhatsApp + Email — if pop-up blocked, email isaacvendeta1@gmail.com directly with your salon name & phone.";
+  // Log to Google Sheets via Apps Script (you will add Web App URL here)
+  // fetch('YOUR_APPS_SCRIPT_WEBAPP_URL', {method:'POST', body: JSON.stringify({name, phone, service: document.getElementById('bService').value})})
+});
+</script>
+</body>
+</html>
