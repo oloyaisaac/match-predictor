@@ -1,9 +1,0 @@
-(function(root){
-'use strict';
-const LEAGUES={
-  'eng.1':'Premier League','esp.1':'La Liga','ger.1':'Bundesliga','ita.1':'Serie A','fra.1':'Ligue 1','uefa.champions':'UEFA Champions League','ned.1':'Eredivisie','por.1':'Primeira Liga','eng.2':'Championship','bra.1':'Brazil Serie A','fifa.world':'FIFA World Cup','uefa.euro':'UEFA European Championship'
-};
-function normalize(data){return (data.events||[]).map(e=>{const c=(e.competitions||[])[0]||{}, teams=c.competitors||[], home=teams.find(t=>t.homeAway==='home')||teams[0],away=teams.find(t=>t.homeAway==='away')||teams[1],status=e.status||{};return {id:e.id,name:e.name||[home?.team?.displayName,away?.team?.displayName].filter(Boolean).join(' vs '),home:home?.team?.displayName||'Home',away:away?.team?.displayName||'Away',homeScore:home?.score??null,awayScore:away?.score??null,state:status.type?.state||'pre',status:status.type?.shortDetail||status.type?.detail||'Scheduled',kickoff:e.date||null,league:c.league?.name||'',live:status.type?.state==='in'};}).filter(e=>e.id);}
-async function fetchFixtures(league,fetcher){if(!Object.hasOwn(LEAGUES,league))throw new Error('Choose a supported competition.');const f=fetcher||fetch;const now=new Date(),start=new Date(now);start.setDate(now.getDate()-1);const end=new Date(now);end.setDate(now.getDate()+7);const fmt=d=>d.toISOString().slice(0,10).replaceAll('-','');const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(league)}/scoreboard?dates=${fmt(start)}-${fmt(end)}`;const response=await f(url,{headers:{Accept:'application/json'}});if(!response.ok)throw new Error(`Fixtures service returned ${response.status}. Try again later.`);return normalize(await response.json());}
-const api={LEAGUES,normalize,fetchFixtures};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.LiveData=api;
-})(typeof globalThis!=='undefined'?globalThis:this);
