@@ -1,0 +1,6 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');const S=require('../strategy.js');
+const base={leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.5,conceded:1.2},away:{n:10,scored:1.2,conceded:1.5}};
+test('league average teams produce league average goals and valid probabilities',()=>{const r=S.calculate(base);assert.equal(r.homeGoals,1.5);assert.equal(r.awayGoals,1.2);for(const group of r.probabilities)assert.ok(Math.abs(group.reduce((a,b)=>a+b,0)-1)<1e-10);});
+test('venue scoring and defence affect the correct goal rates',()=>{const r=S.calculate({...base,home:{...base.home,scored:3,conceded:2}});assert.ok(r.homeGoals>1.5);assert.ok(r.awayGoals>1.2);});
+test('rejects missing, invalid and fractional samples',()=>{assert.throws(()=>S.calculate({...base,leagueHome:NaN}));assert.throws(()=>S.calculate({...base,home:{...base.home,n:2.5}}));});
+test('odds margin, filters, and incomplete sets',()=>{assert.equal(S.compare([.5,.5],[null,null],true),null);assert.throws(()=>S.compare([.5,.5],[2,null],true));const c=S.compare([.65,.35],[2,2],true);assert.ok(c[0].flag);assert.equal(c[0].market,.5);assert.equal(S.compare([.65,.35],[2,2],false)[0].flag,false);assert.equal(S.compare([.54,.46],[2,2],true)[0].flag,false);});
