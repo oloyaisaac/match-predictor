@@ -121,3 +121,52 @@ optionally complete sets of decimal bookmaker odds. A shrinkage-based goal model
 The experimental strategy uses Football Charts' documented free REST API through a constrained same-origin Vercel function to load competition seasons and upcoming fixtures, then computes venue-specific team goal rates and league goal baselines from completed results. It requires no API key and caches provider responses briefly. Odds remain manual. The provider's free tier is for personal/research use, requires attribution, and does not grant resale rights; do not use its data in a commercial product without permission. The strategy also has a separate ESPN public-scoreboard display for live status; ESPN's endpoint is unofficial and undocumented. Neither feed makes the model an in-play predictor. Confirm provider terms and match data before use.
 The model and its fixed opportunity filters are experimental, uncalibrated, and not proof
 of profitability. It does not replace or change the original calculator.
+
+## AI second opinion (experimental strategy)
+
+Section 5 of the experimental strategy can ask Google's Gemini API to read the model's
+numbers and explain them in plain words, question any "possible value" flag, and list what
+to check before kickoff. It is optional: without an API key the rest of the page works
+exactly as before and the AI buttons stay disabled.
+
+- **What the AI sees:** only the strategy inputs, the model's outputs and the two team
+  names. The server function `api/ai-analysis.js` recomputes the model itself with
+  `strategy.js`, so the browser cannot feed the AI made-up results.
+- **What it cannot do:** it has no live data (no injuries, line-ups or news), it is told
+  not to rely on anything it remembers about the named teams, and it never changes the
+  model's probabilities. Its text can still be wrong. It is a reading aid, not advice.
+- **Where the key lives:** in a `GEMINI_API_KEY` environment variable on the Vercel
+  project. It is never sent to the browser and must never be committed to this repository.
+- **Limits:** requests from other websites are refused, input is validated, and each
+  address is limited to 8 AI reviews per 10 minutes per server instance. That slows abuse;
+  Google's per-project quota is the hard limit.
+
+### Setting it up
+
+1. Create a key at [Google AI Studio](https://aistudio.google.com/api-keys).
+2. In Vercel open the project, then *Settings > Environment Variables*, and add
+   `GEMINI_API_KEY` for the Production environment.
+3. Redeploy (merging to `main` does this). On the strategy page press **Test AI
+   connection** to see which models the key can use.
+
+### Models
+
+Model IDs were checked against Google's models, pricing and deprecations pages on
+15 November 2026. The function tries them in this order and moves on if one is missing,
+retired or out of quota, and the page shows which model actually answered:
+
+| Order | Model ID | Why |
+|---|---|---|
+| 1 | `gemini-4-hydrogen` | Newest general model, on the free tier, no shutdown date |
+| 2 | `gemini-3.8-flash` | Previous generation, on the free tier, no shutdown date |
+| 3 | `gemini-3.5-flash-lite` | Fastest and cheapest, on the free tier, no shutdown date |
+
+To use a different model without changing code, set an optional `GEMINI_MODEL` environment
+variable (comma-separated IDs are tried first, then the list above). Deliberately not used:
+`gemini-4-carbon` and `gemini-4-argon` (paid tier only), the `gemini-2.5` family
+(deprecated; rerouted from 1 December 2026), `gemini-2.0` and older (shut down), and
+preview models. Requests use the current Interactions API with a JSON schema; sampling
+settings such as temperature are not sent because Gemini 4 models no longer accept them.
+
+On Google's free tier, content sent to the API may be used to improve Google's products,
+and live web search ("grounding") is not available; both change on the paid tier.
