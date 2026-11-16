@@ -1,10 +1,10 @@
 (function(root){
 'use strict';
-// Browser-side helper for the AI second opinion. It talks only to this site's own
+// Browser-side helper for the AI's own opinion. It talks only to this site's own
 // /api/ai-analysis function; the Gemini API key never reaches the browser.
 const ENDPOINT='/api/ai-analysis';
 const QUALITY_LABEL={weak:'Weak data',fair:'Fair data',good:'Good data'};
-const VERDICT_LABEL={plausible:'Plausible',doubtful:'Doubtful',likely_model_error:'Likely a model error'};
+const CONFIDENCE_LABEL={low:'Low confidence',medium:'Medium confidence',high:'High confidence'};
 function payload(detail){
   const x=detail.input;
   return {homeTeam:detail.homeTeam||'',awayTeam:detail.awayTeam||'',leagueHome:x.leagueHome,leagueAway:x.leagueAway,
@@ -23,10 +23,29 @@ function status(fetcher){return call(ENDPOINT,{headers:{Accept:'application/json
 function check(fetcher){return call(ENDPOINT+'?check=1',{headers:{Accept:'application/json'}},fetcher);}
 function analyse(detail,fetcher){
   const options={method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(payload(detail))};
-  if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)options.signal=AbortSignal.timeout(70000);
+  if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)options.signal=AbortSignal.timeout(130000);
   return call(ENDPOINT,options,fetcher);
 }
-function describeAttempts(attempts){return (attempts||[]).map(a=>`${a.model}: ${a.status?a.status+' ':''}${a.detail||'failed'}`).join(' · ');}
-const api={ENDPOINT,QUALITY_LABEL,VERDICT_LABEL,payload,status,check,analyse,describeAttempts};
+function describeAttempts(attempts){return (attempts||[]).map(a=>`${a.model}: ${a.status&&a.status!==200?a.status+' ':''}${String(a.detail||'failed').replace(/[.\s]+$/,'')}`).join(' · ');}
+const list=items=>items.map(o=>o.outcome).join(', ');
+// Plain sentences comparing the AI's own numbers with the strategy model. Pure arithmetic on the server's comparison.
+function agreement(c){
+  const ai=c.most_likely_result.ai,model=c.most_likely_result.model;
+  const first=ai===model?`The AI and the model both make ${ai} the most likely result.`:`They disagree on the most likely result: the AI says ${ai}, the model says ${model}.`;
+  const gap=c.outcomes.reduce((best,o)=>Math.abs(o.difference_pp)>Math.abs(best.difference_pp)?o:best);
+  const second=Math.abs(gap.difference_pp)<1?'Their probabilities are within 1 percentage point on every outcome.':`Biggest gap: ${gap.outcome}, where the AI gives ${gap.ai_pct.toFixed(1)}% and the model ${gap.model_pct.toFixed(1)}%.`;
+  return `${first} ${second}`;
+}
+function valueSummary(c){
+  const priced=c.outcomes.filter(o=>o.market_pct!==null);
+  if(!priced.length)return 'No odds were entered, so there is no price comparison.';
+  if(!c.sample_filter_met)return 'Fewer than 5 games for at least one team, so value flags are switched off for both the AI and the model.';
+  const both=priced.filter(o=>o.ai_flag&&o.model_flag),aiOnly=priced.filter(o=>o.ai_flag&&!o.model_flag),modelOnly=priced.filter(o=>!o.ai_flag&&o.model_flag),parts=[];
+  if(both.length)parts.push(`Both the AI and the model flag possible value on: ${list(both)}.`);
+  if(aiOnly.length)parts.push(`Only the AI flags possible value on: ${list(aiOnly)}.`);
+  if(modelOnly.length)parts.push(`The model flags ${list(modelOnly)}, but the AI’s own numbers do not support it.`);
+  return parts.length?parts.join(' '):'On the odds entered, neither the AI nor the model finds an outcome that passes the value filters.';
+}
+const api={ENDPOINT,QUALITY_LABEL,CONFIDENCE_LABEL,payload,status,check,analyse,describeAttempts,agreement,valueSummary};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.AiAnalyst=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

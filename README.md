@@ -122,23 +122,32 @@ The experimental strategy uses Football Charts' documented free REST API through
 The model and its fixed opportunity filters are experimental, uncalibrated, and not proof
 of profitability. It does not replace or change the original calculator.
 
-## AI second opinion (experimental strategy)
+## The AI's own opinion (experimental strategy)
 
-Section 5 of the experimental strategy can ask Google's Gemini API to read the model's
-numbers and explain them in plain words, question any "possible value" flag, and list what
-to check before kickoff. It is optional: without an API key the rest of the page works
-exactly as before and the AI buttons stay disabled.
+Section 5 of the experimental strategy can ask Google's Gemini API for its own view of the
+match: its own probabilities for every outcome, its own expected goals, a confidence level
+and its reasons. It is optional: without an API key the rest of the page works exactly as
+before and the AI buttons stay disabled.
 
-- **What the AI sees:** only the strategy inputs, the model's outputs and the two team
-  names. The server function `api/ai-analysis.js` recomputes the model itself with
-  `strategy.js`, so the browser cannot feed the AI made-up results.
+- **What the AI sees:** only what is on the page as input: the league averages, each
+  team's home or away record with games sampled, the two team names and any bookmaker odds
+  entered. It is **not** sent the strategy model's probabilities, expected goals, edges or
+  flags, so its opinion is not a restatement of the model. A test checks that the request
+  to Google contains none of them.
+- **How the two are compared:** the server function `api/ai-analysis.js` runs the strategy
+  model itself with `strategy.js`, keeps that result to itself, and after the AI answers
+  works out the gap between the two by arithmetic. When odds were entered it applies the
+  same value filters (5-point edge, 5% expected return, 5+ games) to the AI's numbers.
 - **What it cannot do:** it has no live data (no injuries, line-ups or news), it is told
-  not to rely on anything it remembers about the named teams, and it never changes the
-  model's probabilities. Its text can still be wrong. It is a reading aid, not advice.
+  not to use anything it remembers about the named teams, and it never changes the
+  model's probabilities. Each market must total about 100% or the answer is rejected.
+- **How much to trust it:** the AI's probabilities are a language model's judgement, not a
+  tested statistical method. They are uncalibrated, can be overconfident, and can differ a
+  little between runs. It is a second opinion, not advice.
 - **Where the key lives:** in a `GEMINI_API_KEY` environment variable on the Vercel
   project. It is never sent to the browser and must never be committed to this repository.
 - **Limits:** requests from other websites are refused, input is validated, and each
-  address is limited to 8 AI reviews per 10 minutes per server instance. That slows abuse;
+  address is limited to 8 AI opinions per 10 minutes per server instance. That slows abuse;
   Google's per-project quota is the hard limit.
 
 ### Setting it up
