@@ -1,23 +1,23 @@
 (()=>{
  const $=id=>document.getElementById(id),ai=window.AiAnalyst,run=$('aiRun'),checkBtn=$('aiCheck'),msg=$('aiMessage'),out=$('aiOutput');
  let ready=false,detail=null,busy=false,ticket=0;
- const idle=()=>ready?(detail?'Ready. The AI will form its own view from the inputs you analysed.':'AI is connected. Run “Analyse match” first, then ask for its opinion.'):msg.textContent;
+ const idle=()=>ready?(detail?'Ready. The AI will study the raw data and the model’s analysis, then give its own view.':'AI is connected. Run “Analyse match” first, then ask for its opinion.'):msg.textContent;
  const pct=n=>n.toFixed(1)+'%',signed=n=>(n>0?'+':'')+n.toFixed(1)+' pp';
  function refresh(){run.disabled=busy||!ready||!detail;checkBtn.disabled=busy||!ready;}
  function fill(list,items){list.replaceChildren();items.forEach(t=>{const li=document.createElement('li');li.textContent=t;list.appendChild(li)});}
  function pill(kind,label){const s=document.createElement('span');s.className='pill '+kind;s.textContent=label;return s;}
- function clearOutput(){out.hidden=true;['aiHeadline','aiSummary','aiGoals','aiAgreement','aiValue','aiMeta'].forEach(id=>{$(id).textContent=''});['aiRows','aiPoints','aiRisks','aiChecks'].forEach(id=>$(id).replaceChildren());}
+ function clearOutput(){out.hidden=true;['aiHeadline','aiSummary','aiModelView','aiGoals','aiAgreement','aiValue','aiMeta'].forEach(id=>{$(id).textContent=''});['aiRows','aiPoints','aiRisks','aiChecks'].forEach(id=>$(id).replaceChildren());}
  function render(result){
   const a=result.analysis,c=result.comparison,head=$('aiHeadline'),rows=$('aiRows');
   head.textContent=a.headline;head.appendChild(pill(a.confidence,ai.CONFIDENCE_LABEL[a.confidence]||a.confidence));head.appendChild(pill(a.data_quality,ai.QUALITY_LABEL[a.data_quality]||a.data_quality));
-  $('aiSummary').textContent=a.opinion;rows.replaceChildren();
+  $('aiSummary').textContent=a.opinion;$('aiModelView').textContent=a.model_view;rows.replaceChildren();
   c.outcomes.forEach(o=>{const tr=document.createElement('tr'),priced=o.market_pct!==null;
    [o.outcome,pct(o.ai_pct),pct(o.model_pct),signed(o.difference_pp),priced?pct(o.market_pct):'—',priced?signed(o.ai_edge_pp):'—',priced?(o.ai_flag?'Possible value':'No flag'):'No odds'].forEach((v,k)=>{const td=document.createElement('td');td.textContent=v;if(k===1)td.style.fontWeight='700';if(k===3&&Math.abs(o.difference_pp)>=5)td.className='gap-big';if(k===6&&o.ai_flag)td.className='flag';tr.appendChild(td)});rows.appendChild(tr)});
   const g=c.expected_goals;$('aiGoals').textContent=`Expected goals — AI: home ${g.ai.home.toFixed(2)} · away ${g.ai.away.toFixed(2)}. Model: home ${g.model.home.toFixed(2)} · away ${g.model.away.toFixed(2)}.`;
   $('aiAgreement').textContent=ai.agreement(c);$('aiValue').textContent=ai.valueSummary(c);
   fill($('aiPoints'),a.reasoning);fill($('aiRisks'),a.risks);fill($('aiChecks'),a.checks);
   const skipped=ai.describeAttempts(result.skipped);
-  $('aiMeta').textContent=`Opinion by Google Gemini (${result.model}), formed from the inputs on this page without seeing the model’s results. The comparison lines are calculated by this page, not written by the AI.${skipped?' Models skipped first — '+skipped+'.':''}`;
+  $('aiMeta').textContent=`Opinion by Google Gemini (${result.model}), formed from the raw data and the model’s analysis on this page. The comparison lines are calculated by this page, not written by the AI.${skipped?' Models skipped first — '+skipped+'.':''}`;
   out.hidden=false;
  }
  document.addEventListener('strategy:analysed',e=>{ticket++;detail=e.detail;clearOutput();if(!busy)msg.textContent=idle();refresh();});

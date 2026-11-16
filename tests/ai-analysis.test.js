@@ -3,7 +3,7 @@ const handler=require('../api/ai-analysis.js');const Client=require('../ai-analy
 
 const KEY='test-key-0123456789abcdefghij';
 const input={homeTeam:'Home FC',awayTeam:'Away United',leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1.0},away:{n:10,scored:1.1,conceded:1.6}};
-const answer={headline:'A home win is the most likely result, but not by a wide margin.',opinion:'The home side scores well at home and the visitors concede a lot away. I still expect a fairly tight game.',probabilities:{home_win:50,draw:27,away_win:23,over_2_5:47,under_2_5:53,btts_yes:49,btts_no:51},expected_goals:{home:1.55,away:0.98},confidence:'medium',data_quality:'fair',reasoning:['Home scoring is above the league average.','Away defence concedes more than average.'],risks:['Ten games is a small sample.','Team news is unknown.'],checks:['Confirm team news.','Confirm the current odds.']};
+const answer={headline:'A home win is the most likely result, but not by a wide margin.',opinion:'The home side scores well at home and the visitors concede a lot away. I still expect a fairly tight game.',model_view:'I agree with the model that the home side is favourite. I think it gives too little weight to the draw.',probabilities:{home_win:50,draw:27,away_win:23,over_2_5:47,under_2_5:53,btts_yes:49,btts_no:51},expected_goals:{home:1.55,away:0.98},confidence:'medium',data_quality:'fair',reasoning:['Home scoring is above the league average.','Away defence concedes more than average.'],risks:['Ten games is a small sample.','Team news is unknown.'],checks:['Confirm team news.','Confirm the current odds.']};
 const interaction=(body,status='completed')=>({id:'v1_x',object:'interaction',status,steps:[{type:'thought',signature:'sig'},{type:'model_output',content:[{type:'text',text:typeof body==='string'?body:JSON.stringify(body)}]}],usage:{total_input_tokens:700,total_output_tokens:200,total_thought_tokens:90}});
 const reply=(status,body)=>({ok:status>=200&&status<300,status,text:async()=>typeof body==='string'?body:JSON.stringify(body)});
 function response(){return{headers:{},code:200,setHeader(k,v){this.headers[k]=v;return this},status(n){this.code=n;return this},json(x){this.body=x;return this}}}
@@ -19,18 +19,27 @@ test('default model chain uses only current free-tier models, with a validated o
   assert.deepEqual(handler.modelChain({GEMINI_MODEL:'gemini-5-neon, ../bad, gemini-3.8-flash'}),['gemini-5-neon','gemini-3.8-flash','gemini-4-hydrogen','gemini-3.5-flash-lite']);
 });
 
-test('the AI is given the raw match data and never the model output',()=>{
-  const {facts,model}=handler.buildCase({...input,odds:[[1.5,6,9],null,null]});
-  assert.deepEqual(Object.keys(facts),['match','league_average_goals_per_match','home_team_in_home_games','away_team_in_away_games','bookmaker_odds']);
-  assert.deepEqual(facts.home_team_in_home_games,{games_sampled:10,scored_per_match:1.8,conceded_per_match:1});assert.equal(facts.match.home_team,'Home FC');
-  assert.deepEqual(facts.bookmaker_odds.outcomes.map(o=>o.outcome),['Home win','Draw','Away win']);assert.equal(facts.bookmaker_odds.outcomes[0].decimal_odds,1.5);
-  assert.ok(Math.abs(facts.bookmaker_odds.outcomes.reduce((s,o)=>s+o.market_probability_pct,0)-100)<0.2);
-  assert.equal(handler.buildCase(input).facts.bookmaker_odds,'none supplied');
-  // nothing the strategy model calculated may leak into the prompt
-  const prompt=JSON.stringify(handler.requestBody('gemini-4-hydrogen',facts));
-  for(const leaked of [model.result.homeGoals.toFixed(2),(model.result.probabilities[0][0]*100).toFixed(1),(model.result.probabilities[1][0]*100).toFixed(1),'flagged','edge_pct','model_probability'])assert.equal(prompt.includes(leaked),false,leaked);
-  assert.match(handler.SYSTEM_INSTRUCTION,/not shown its results/);assert.match(handler.SYSTEM_INSTRUCTION,/Use only the data in the JSON/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not use anything you remember about those teams/);
-  assert.equal(model.comparison[0].length,3);assert.equal(model.comparison[1],null);assert.equal(model.eligible,true);
+test('the AI is given everything on the page: the raw data and the model analysis',()=>{
+  const {facts,model}=handler.buildCase({...input,odds:[[2.1,3.4,3.5],null,null]});
+  assert.deepEqual(Object.keys(facts),['match','raw_data','statistical_model_analysis']);assert.equal(facts.match.home_team,'Home FC');
+  const raw=facts.raw_data,sm=facts.statistical_model_analysis;
+  assert.deepEqual(Object.keys(raw),['league_average_goals_per_match','home_team_in_home_games','away_team_in_away_games','bookmaker_odds']);
+  assert.deepEqual(raw.home_team_in_home_games,{games_sampled:10,scored_per_match:1.8,conceded_per_match:1});assert.deepEqual(raw.league_average_goals_per_match,{home_teams:1.5,away_teams:1.2});
+  assert.deepEqual(raw.bookmaker_odds.outcomes,[{outcome:'Home win',decimal_odds:2.1,market_probability_pct:45.1},{outcome:'Draw',decimal_odds:3.4,market_probability_pct:27.9},{outcome:'Away win',decimal_odds:3.5,market_probability_pct:27.1}]);
+  // the model's analysis is recomputed on the server and matches strategy.js exactly
+  assert.deepEqual(sm.expected_goals,{home:1.71,away:1.05});assert.deepEqual(sm.outcomes.map(o=>o.outcome),handler.OUTCOMES);
+  sm.outcomes.forEach((o,k)=>assert.equal(o.model_probability_pct,Number((model.result.probabilities.flat()[k]*100).toFixed(1))));
+  assert.deepEqual(sm.outcomes[0],{outcome:'Home win',model_probability_pct:52.6,market_probability_pct:45.1,model_edge_points:7.5,model_expected_return_pct:10.5,flagged_as_possible_value:true});
+  assert.deepEqual(sm.outcomes[3],{outcome:'Over 2.5',model_probability_pct:52.1},'no odds for a market means no market fields');
+  assert.match(sm.value_filter,/Sample-size requirement met: yes/);assert.match(sm.method,/Poisson/);
+  const small=handler.buildCase({...input,home:{...input.home,n:4},odds:[[2.1,3.4,3.5],null,null]}).facts.statistical_model_analysis;
+  assert.match(small.value_filter,/met: no/);assert.equal(small.outcomes.some(o=>o.flagged_as_possible_value),false);
+  const bare=handler.buildCase(input).facts;assert.equal(bare.raw_data.bookmaker_odds,'none supplied');assert.match(bare.statistical_model_analysis.value_filter,/No odds were supplied/);
+  // and all of it reaches Google
+  const prompt=handler.requestBody('gemini-4-hydrogen',facts).input;
+  for(const sent of ['"scored_per_match":1.8','"decimal_odds":2.1','"model_probability_pct":52.6','"expected_goals":{"home":1.71,"away":1.05}','"flagged_as_possible_value":true'])assert.equal(prompt.includes(sent),true,sent);
+  assert.match(handler.SYSTEM_INSTRUCTION,/evidence for you to weigh, not an answer to repeat/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not copy the model's figures/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/Use only the data in the JSON/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not use anything you remember about those teams/);assert.match(handler.SYSTEM_INSTRUCTION,/never tell the reader to place a bet/);
 });
 
 test('rejects invalid inputs and incomplete odds',()=>{
@@ -49,7 +58,7 @@ test('request follows the current Interactions API shape',()=>{
   const body=handler.requestBody('gemini-4-hydrogen',handler.buildCase(input).facts);
   assert.equal(body.model,'gemini-4-hydrogen');assert.equal(body.store,false);assert.equal(typeof body.system_instruction,'string');assert.match(body.input,/"scored_per_match":1.8/);
   assert.deepEqual(body.response_format,{type:'text',mime_type:'application/json',schema:handler.SCHEMA});
-  assert.equal(body.generation_config.thinking_level,'medium');assert.deepEqual(body.response_format.schema.properties.probabilities.required,handler.KEYS);
+  assert.equal(body.generation_config.thinking_level,'medium');assert.deepEqual(body.response_format.schema.properties.probabilities.required,handler.KEYS);assert.ok(body.response_format.schema.required.includes('model_view'));
   for(const banned of ['temperature','top_p','top_k'])assert.equal(banned in body.generation_config,false);
 });
 
@@ -136,7 +145,7 @@ test('AI output is treated as untrusted: text capped, probabilities checked and 
   assert.throws(bad({probabilities:{...answer.probabilities,btts_yes:'49'}}),/impossible probability/);
   assert.throws(bad({probabilities:{home_win:50,draw:27,away_win:23}}),/impossible probability/);assert.throws(bad({probabilities:undefined}));
   assert.throws(bad({expected_goals:{home:1.5}}),/expected goals/);assert.throws(bad({expected_goals:{home:1.5,away:99}}),/expected goals/);
-  assert.throws(bad({confidence:'certain'}),/confidence/);assert.throws(bad({opinion:''}));assert.throws(bad({risks:[]}));assert.throws(()=>handler.cleanAnalysis('text'));
+  assert.throws(bad({confidence:'certain'}),/confidence/);assert.throws(bad({model_view:''}),/thinks of the model/);assert.throws(bad({model_view:undefined}),/thinks of the model/);assert.throws(bad({opinion:''}));assert.throws(bad({risks:[]}));assert.throws(()=>handler.cleanAnalysis('text'));
 });
 
 test('limits repeated AI requests from one address',async()=>{
@@ -159,7 +168,7 @@ test('connection check asks Google about each model without generating text',asy
 test('browser helper builds the payload and surfaces server errors',async()=>{
   const detail={input:{leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1,extra:1},away:{n:9,scored:1.1,conceded:1.6}},odds:[[2,3,4],[null,null],[null,null]],homeTeam:'H',awayTeam:'A'};
   assert.deepEqual(Client.payload(detail),{homeTeam:'H',awayTeam:'A',leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1},away:{n:9,scored:1.1,conceded:1.6},odds:detail.odds});
-  assert.equal(handler.buildCase(Client.payload(detail)).facts.bookmaker_odds.outcomes[0].decimal_odds,2,'client payload is accepted by the server');
+  assert.equal(handler.buildCase(Client.payload(detail)).facts.raw_data.bookmaker_odds.outcomes[0].decimal_odds,2,'client payload is accepted by the server');
   let seen;const ok=await Client.analyse(detail,async(url,options)=>{seen={url,options};return{ok:true,status:200,json:async()=>({model:'m',analysis:answer})}});
   assert.equal(seen.url,'/api/ai-analysis');assert.equal(seen.options.method,'POST');assert.equal(ok.model,'m');
   await assert.rejects(Client.analyse(detail,async()=>({ok:false,status:502,json:async()=>({error:'No model answered.',code:'upstream',attempts:[{model:'gemini-4-hydrogen',status:404,detail:'not found'}]})})),e=>e.message==='No model answered.'&&e.code==='upstream'&&Client.describeAttempts(e.attempts)==='gemini-4-hydrogen: 404 not found');
