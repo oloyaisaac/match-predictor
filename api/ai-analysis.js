@@ -218,11 +218,19 @@ function modelChain(env) {
   return [...new Set([...custom, ...DEFAULT_MODELS])].slice(0, 5);
 }
 
-function readKey(env) {
-  const key = String(env.GEMINI_API_KEY || '').trim();
-  if (!key) return { key: '', problem: 'missing' };
-  if (!/^[\x21-\x7E]{20,200}$/.test(key)) return { key: '', problem: 'malformed' };
-  return { key, problem: null };
+// Up to three keys. The first is the main one; the others are used when a key runs out of
+// quota or is rejected. Quota belongs to the Google project, so a spare key only adds
+// capacity when it comes from a different project.
+const KEY_NAMES = ['GEMINI_API_KEY', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3'];
+function readKeys(env) {
+  const keys = [], malformed = [];
+  KEY_NAMES.forEach((name, i) => {
+    const key = String(env[name] || '').trim();
+    if (!key) return;
+    if (!/^[\x21-\x7E]{20,200}$/.test(key)) { malformed.push(name); return; }
+    if (!keys.some(k => k.key === key)) keys.push({ slot: i + 1, name, key });
+  });
+  return { keys, malformed, problem: keys.length ? null : (malformed.length ? 'malformed' : 'missing') };
 }
 
 function requestBody(model, facts) {
@@ -283,15 +291,25 @@ async function askModel(fetcher, key, model, facts, timeoutMs) {
   }
 }
 
-async function analyse(facts, { key, models, fetcher, now = Date.now }) {
-  const deadline = now() + TOTAL_BUDGET_MS, attempts = [];
+async function analyse(facts, { keys, models, fetcher, now = Date.now }) {
+  const deadline = now() + TOTAL_BUDGET_MS, attempts = [], usable = keys.slice(), many = keys.length > 1;
   for (const model of models) {
-    const remaining = deadline - now();
-    if (remaining < 4000) break;
-    const r = await askModel(fetcher, key, model, facts, Math.min(ATTEMPT_TIMEOUT_MS, remaining));
-    if (r.ok) return { model, analysis: r.analysis, usage: r.usage, attempts };
-    attempts.push({ model, status: r.status, detail: r.detail });
-    if (r.keyRejected) throw new HttpError(502, 'Google rejected the API key. Check GEMINI_API_KEY in the Vercel project settings.', { code: 'key_rejected', attempts });
+    for (let i = 0; i < usable.length;) {
+      const remaining = deadline - now();
+      if (remaining < 4000) break;
+      const k = usable[i];
+      const r = await askModel(fetcher, k.key, model, facts, Math.min(ATTEMPT_TIMEOUT_MS, remaining));
+      if (r.ok) return { model, key: k.slot, analysis: r.analysis, usage: r.usage, attempts };
+      attempts.push(many ? { model, key: k.slot, status: r.status, detail: r.detail } : { model, status: r.status, detail: r.detail });
+      if (r.keyRejected) {
+        // A rejected key is useless for every model: drop it and carry on with the others.
+        usable.splice(i, 1);
+        if (!usable.length) throw new HttpError(502, many ? 'Google rejected every API key. Check the GEMINI_API_KEY variables in the Vercel project settings.' : 'Google rejected the API key. Check GEMINI_API_KEY in the Vercel project settings.', { code: 'key_rejected', attempts });
+        continue;
+      }
+      if (r.status === 429) { i++; continue; } // this key is out of quota: try the next key on the same model
+      break; // anything else is about the model or its answer, so another key will not help
+    }
   }
   const allQuota = attempts.length > 0 && attempts.every(a => a.status === 429);
   throw new HttpError(allQuota ? 429 : 502, allQuota ? 'The Gemini API quota is used up for now. Try again later.' : 'No Gemini model returned a usable answer. See the attempts for details.', { code: allQuota ? 'quota' : 'upstream', attempts });
@@ -332,21 +350,31 @@ const KEY_HELP = {
   malformed: 'GEMINI_API_KEY is set but does not look like an API key. Paste it again without spaces or quotes and redeploy.'
 };
 
-// Asks Google which of our models this key can see. Uses no generation quota.
+// Asks Google which of our models each key can see. Uses no generation quota.
 let checkCache = null;
-async function checkModels(key, models, fetcher, now) {
-  if (checkCache && now - checkCache.at < CHECK_CACHE_MS && checkCache.models.join() === models.join()) return checkCache.result;
-  const rows = await Promise.all(models.map(async model => {
-    try {
-      const response = await fetcher(`${API}/models/${encodeURIComponent(model)}`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10000) });
-      if (response.ok) return { model, available: true, status: 200 };
-      const e = upstreamError(response.status, await response.text().catch(() => ''));
-      return { model, available: false, status: response.status, detail: e.message, keyRejected: e.keyRejected };
-    } catch { return { model, available: false, status: 0, detail: 'Could not reach the Gemini API.' }; }
+async function checkModels(keys, models, fetcher, now) {
+  const signature = keys.map(k => k.key).join() + '|' + models.join();
+  if (checkCache && now - checkCache.at < CHECK_CACHE_MS && checkCache.signature === signature) return checkCache.result;
+  const perKey = await Promise.all(keys.map(async k => {
+    const rows = await Promise.all(models.map(async model => {
+      try {
+        const response = await fetcher(`${API}/models/${encodeURIComponent(model)}`, { headers: { 'x-goog-api-key': k.key }, signal: AbortSignal.timeout(10000) });
+        if (response.ok) return { model, available: true, status: 200 };
+        const e = upstreamError(response.status, await response.text().catch(() => ''));
+        return { model, available: false, status: response.status, detail: e.message, keyRejected: e.keyRejected };
+      } catch { return { model, available: false, status: 0, detail: 'Could not reach the Gemini API.' }; }
+    }));
+    const accepted = !rows.some(r => r.keyRejected) && rows.some(r => r.status !== 0);
+    return { key: k.slot, name: k.name, accepted, reached: rows.every(r => r.status !== 0), models: rows.map(({ keyRejected: _ignored, ...row }) => row) };
   }));
-  const keyRejected = rows.some(r => r.keyRejected);
-  const result = { key_accepted: !keyRejected && rows.some(r => r.status !== 0), models: rows.map(({ keyRejected: _ignored, ...row }) => row), checked_at: new Date(now).toISOString() };
-  if (rows.every(r => r.status !== 0)) checkCache = { at: now, models, result };
+  // `key_accepted` and `models` describe the first working key (the one requests start with).
+  const lead = perKey.find(k => k.accepted) || perKey[0];
+  const result = {
+    key_accepted: perKey.some(k => k.accepted), models: lead.models,
+    keys: perKey.map(k => ({ key: k.key, name: k.name, accepted: k.accepted, models_available: k.models.filter(m => m.available).length })),
+    checked_at: new Date(now).toISOString()
+  };
+  if (perKey.every(k => k.reached)) checkCache = { at: now, signature, result };
   return result;
 }
 
@@ -354,15 +382,16 @@ async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const env = process.env, fetcher = globalThis.fetch, now = Date.now();
-  const models = modelChain(env), { key, problem } = readKey(env);
+  const models = modelChain(env), { keys, malformed, problem } = readKeys(env);
   try {
     if (req.method === 'GET') {
-      const base = { configured: !problem, models };
+      const base = { configured: !problem, models, keys: keys.length };
       if (problem) base.message = KEY_HELP[problem];
+      else if (malformed.length) base.warning = `${malformed.join(', ')} is set but does not look like an API key, so it is ignored.`;
       if (!req.query?.check || problem) return res.status(200).json(base);
       const wait = rateLimited(req, now);
       if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many requests. Please wait a few minutes.'); }
-      return res.status(200).json({ ...base, check: await checkModels(key, models, fetcher, now) });
+      return res.status(200).json({ ...base, check: await checkModels(keys, models, fetcher, now) });
     }
     if (req.method !== 'POST') { res.setHeader('Allow', 'GET, POST'); throw new HttpError(405, 'GET or POST requests only.'); }
     if (crossSite(req)) throw new HttpError(403, 'This endpoint only accepts requests from its own site.');
@@ -370,7 +399,7 @@ async function handler(req, res) {
     if (problem) throw new HttpError(503, KEY_HELP[problem], { code: 'not_configured' });
     const wait = rateLimited(req, now);
     if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many AI requests. Please wait a few minutes.', { code: 'rate_limited' }); }
-    const result = await analyse(facts, { key, models, fetcher });
+    const result = await analyse(facts, { keys, models, fetcher });
     return res.status(200).json({ model: result.model, analysis: publicAnalysis(result.analysis), comparison: compareViews(result.analysis, model), usage: result.usage, skipped: result.attempts });
   } catch (err) {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
@@ -380,4 +409,4 @@ async function handler(req, res) {
 }
 
 module.exports = handler;
-Object.assign(module.exports, { DEFAULT_MODELS, OUTCOMES, KEYS, SCHEMA, SYSTEM_INSTRUCTION, buildCase, cleanAnalysis, compareViews, publicAnalysis, cleanName, modelChain, readKey, requestBody, outputText, upstreamError, analyse, _reset() { hits.clear(); checkCache = null; } });
+Object.assign(module.exports, { DEFAULT_MODELS, OUTCOMES, KEYS, SCHEMA, SYSTEM_INSTRUCTION, buildCase, cleanAnalysis, compareViews, publicAnalysis, cleanName, modelChain, KEY_NAMES, readKeys, requestBody, outputText, upstreamError, analyse, _reset() { hits.clear(); checkCache = null; } });

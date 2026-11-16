@@ -29,10 +29,12 @@
   finally{busy=false;refresh();}
  });
  checkBtn.addEventListener('click',async()=>{
-  if(busy)return;busy=true;refresh();msg.textContent='Asking Google which models this API key can use…';
+  if(busy)return;busy=true;refresh();msg.textContent='Asking Google which models the API key can use…';
   try{const r=await ai.check(),c=r.check;if(!c){msg.textContent=r.message||'The AI service is not configured.';return;}
    const rows=c.models.map(m=>`${m.model}: ${m.available?'available':'not available'+(m.detail?' ('+m.detail+')':'')}`).join(' · ');
-   msg.textContent=`${c.key_accepted?'API key accepted.':'API key was not accepted.'} ${rows}. Models are tried in this order.`;}
+   const ks=Array.isArray(c.keys)?c.keys:[],bad=ks.filter(k=>!k.accepted).map(k=>'key '+k.key);
+   const keyLine=ks.length>1?`${ks.length-bad.length} of ${ks.length} API keys accepted${bad.length?' (not accepted: '+bad.join(', ')+')':''}.`:(c.key_accepted?'API key accepted.':'API key was not accepted.');
+   msg.textContent=`${keyLine} ${rows}. Models are tried in this order${ks.length>1?'; a spare key is used when one runs out of quota':''}.${r.warning?' '+r.warning:''}`;}
   catch(err){msg.textContent=`Connection test failed: ${err.message}`;}
   finally{busy=false;refresh();}
  });

@@ -26,7 +26,7 @@ function analyse(detail,fetcher){
   if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)options.signal=AbortSignal.timeout(130000);
   return call(ENDPOINT,options,fetcher);
 }
-function describeAttempts(attempts){return (attempts||[]).map(a=>`${a.model}: ${a.status&&a.status!==200?a.status+' ':''}${String(a.detail||'failed').replace(/[.\s]+$/,'')}`).join(' · ');}
+function describeAttempts(attempts){return (attempts||[]).map(a=>`${a.model}${a.key?' (key '+a.key+')':''}: ${a.status&&a.status!==200?a.status+' ':''}${String(a.detail||'failed').replace(/[.\s]+$/,'')}`).join(' · ');}
 const list=items=>items.map(o=>o.outcome).join(', ');
 // Plain sentences comparing the AI's own numbers with the strategy model. Pure arithmetic on the server's comparison.
 function agreement(c){

@@ -10,8 +10,8 @@ function response(){return{headers:{},code:200,setHeader(k,v){this.headers[k]=v;
 const post=(body,headers={})=>({method:'POST',headers:{host:'example.test',origin:'https://example.test','x-forwarded-for':'203.0.113.9',...headers},query:{},body});
 let calls,realFetch,savedEnv;
 function mockFetch(responder){calls=[];globalThis.fetch=async(url,options)=>{calls.push({url:String(url),options});return responder(String(url),options,calls.length)};}
-beforeEach(()=>{realFetch=globalThis.fetch;savedEnv={key:process.env.GEMINI_API_KEY,model:process.env.GEMINI_MODEL};process.env.GEMINI_API_KEY=KEY;delete process.env.GEMINI_MODEL;handler._reset();mockFetch(()=>{throw new Error('unexpected network call')});});
-afterEach(()=>{globalThis.fetch=realFetch;for(const [name,value] of [['GEMINI_API_KEY',savedEnv.key],['GEMINI_MODEL',savedEnv.model]]){if(value===undefined)delete process.env[name];else process.env[name]=value;}});
+beforeEach(()=>{realFetch=globalThis.fetch;savedEnv={key:process.env.GEMINI_API_KEY,model:process.env.GEMINI_MODEL};process.env.GEMINI_API_KEY=KEY;delete process.env.GEMINI_MODEL;delete process.env.GEMINI_API_KEY_2;delete process.env.GEMINI_API_KEY_3;handler._reset();mockFetch(()=>{throw new Error('unexpected network call')});});
+afterEach(()=>{globalThis.fetch=realFetch;delete process.env.GEMINI_API_KEY_2;delete process.env.GEMINI_API_KEY_3;for(const [name,value] of [['GEMINI_API_KEY',savedEnv.key],['GEMINI_MODEL',savedEnv.model]]){if(value===undefined)delete process.env[name];else process.env[name]=value;}});
 
 test('default model chain uses only current free-tier models, with a validated override',()=>{
   assert.deepEqual(handler.modelChain({}),['gemini-4-hydrogen','gemini-3.8-flash','gemini-3.5-flash-lite']);
@@ -163,6 +163,59 @@ test('connection check asks Google about each model without generating text',asy
   r=response();await handler({method:'GET',headers:{'x-forwarded-for':'203.0.113.9'},query:{check:'1'}},r);assert.equal(calls.length,3,'second check is served from cache');
   handler._reset();mockFetch(()=>reply(400,{error:{message:'API key not valid. Please pass a valid API key.',status:'INVALID_ARGUMENT'}}));
   r=response();await handler({method:'GET',headers:{},query:{check:'1'}},r);assert.equal(r.body.check.key_accepted,false);assert.equal(JSON.stringify(r.body).includes(KEY),false);
+});
+
+const KEY2='second-key-0123456789abcdefghij',KEY3='third-key-0123456789abcdefghijk';
+const usedKey=c=>c.options.headers['x-goog-api-key'];
+
+test('reads up to three keys, skipping blanks, duplicates and malformed values',()=>{
+  assert.deepEqual(handler.readKeys({GEMINI_API_KEY:` ${KEY} `,GEMINI_API_KEY_2:KEY2,GEMINI_API_KEY_3:KEY}).keys.map(k=>[k.slot,k.name,k.key]),[[1,'GEMINI_API_KEY',KEY],[2,'GEMINI_API_KEY_2',KEY2]]);
+  let r=handler.readKeys({GEMINI_API_KEY:'',GEMINI_API_KEY_2:KEY2});assert.equal(r.problem,null);assert.deepEqual(r.keys.map(k=>k.slot),[2],'a spare key works on its own');
+  r=handler.readKeys({GEMINI_API_KEY:KEY,GEMINI_API_KEY_2:'has spaces'});assert.equal(r.problem,null);assert.deepEqual(r.malformed,['GEMINI_API_KEY_2']);assert.equal(r.keys.length,1);
+  assert.equal(handler.readKeys({}).problem,'missing');assert.equal(handler.readKeys({GEMINI_API_KEY_2:'bad key'}).problem,'malformed');
+});
+
+test('a key that is out of quota is replaced by the spare key on the same model',async()=>{
+  process.env.GEMINI_API_KEY_2=KEY2;
+  mockFetch((url,options)=>options.headers['x-goog-api-key']===KEY?reply(429,{error:{status:'RESOURCE_EXHAUSTED',message:'quota'}}):reply(200,interaction(answer)));
+  const r=response();await handler(post(input),r);
+  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen','the best model is kept, not downgraded');
+  assert.deepEqual(calls.map(c=>[JSON.parse(c.options.body).model,usedKey(c)]),[['gemini-4-hydrogen',KEY],['gemini-4-hydrogen',KEY2]]);
+  assert.deepEqual(r.body.skipped,[{model:'gemini-4-hydrogen',key:1,status:429,detail:'quota'}]);
+  assert.equal(Client.describeAttempts(r.body.skipped),'gemini-4-hydrogen (key 1): 429 quota');
+  assert.equal(JSON.stringify(r.body).includes(KEY),false);assert.equal(JSON.stringify(r.body).includes(KEY2),false);
+});
+
+test('a rejected key is dropped for good and the other key carries on',async()=>{
+  process.env.GEMINI_API_KEY_2=KEY2;
+  mockFetch((url,options)=>{
+    if(options.headers['x-goog-api-key']===KEY)return reply(400,{error:{status:'INVALID_ARGUMENT',message:'API key not valid. Please pass a valid API key.'}});
+    return JSON.parse(options.body).model==='gemini-4-hydrogen'?reply(404,{error:{status:'NOT_FOUND',message:'model not found'}}):reply(200,interaction(answer));
+  });
+  let r=response();await handler(post(input),r);
+  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-3.8-flash');
+  assert.deepEqual(calls.map(c=>[JSON.parse(c.options.body).model,usedKey(c)]),[['gemini-4-hydrogen',KEY],['gemini-4-hydrogen',KEY2],['gemini-3.8-flash',KEY2]],'the rejected key is never tried again, and a missing model is not retried on another key');
+  // every key rejected: stop with a clear message
+  mockFetch(()=>reply(403,{error:{status:'PERMISSION_DENIED',message:'API key was reported as leaked.'}}));
+  r=response();await handler(post(input),r);
+  assert.equal(r.code,502);assert.equal(r.body.code,'key_rejected');assert.match(r.body.error,/rejected every API key/);assert.equal(calls.length,2);
+});
+
+test('all keys out of quota on every model reports quota, after trying each pair once',async()=>{
+  process.env.GEMINI_API_KEY_2=KEY2;process.env.GEMINI_API_KEY_3=KEY3;
+  mockFetch(()=>reply(429,{error:{status:'RESOURCE_EXHAUSTED',message:'quota'}}));
+  const r=response();await handler(post(input),r);
+  assert.equal(r.code,429);assert.equal(r.body.code,'quota');assert.equal(calls.length,9);assert.deepEqual(r.body.attempts.slice(0,4).map(a=>[a.model,a.key]),[['gemini-4-hydrogen',1],['gemini-4-hydrogen',2],['gemini-4-hydrogen',3],['gemini-3.8-flash',1]]);
+});
+
+test('connection check reports each key separately',async()=>{
+  process.env.GEMINI_API_KEY_2=KEY2;
+  mockFetch((url,options)=>options.headers['x-goog-api-key']===KEY2?reply(400,{error:{status:'INVALID_ARGUMENT',message:'API key not valid.'}}):reply(200,{name:'x'}));
+  let r=response();await handler({method:'GET',headers:{},query:{}},r);assert.equal(r.body.keys,2);
+  r=response();await handler({method:'GET',headers:{},query:{check:'1'}},r);
+  assert.equal(r.body.check.key_accepted,true);assert.deepEqual(r.body.check.keys,[{key:1,name:'GEMINI_API_KEY',accepted:true,models_available:3},{key:2,name:'GEMINI_API_KEY_2',accepted:false,models_available:0}]);
+  assert.equal(r.body.check.models.every(m=>m.available),true);assert.equal(calls.length,6);assert.equal(JSON.stringify(r.body).includes(KEY2),false);
+  process.env.GEMINI_API_KEY_2='not a key';r=response();await handler({method:'GET',headers:{},query:{}},r);assert.equal(r.body.configured,true);assert.equal(r.body.keys,1);assert.match(r.body.warning,/GEMINI_API_KEY_2 is set but does not look like an API key/);
 });
 
 test('browser helper builds the payload and surfaces server errors',async()=>{
