@@ -3,7 +3,7 @@ const handler=require('../api/ai-analysis.js');const Client=require('../ai-analy
 
 const KEY='test-key-0123456789abcdefghij';
 const input={homeTeam:'Home FC',awayTeam:'Away United',leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1.0},away:{n:10,scored:1.1,conceded:1.6}};
-const answer={headline:'A home win is the most likely result, but not by a wide margin.',opinion:'The home side scores well at home and the visitors concede a lot away. I still expect a fairly tight game.',model_view:'I agree with the model that the home side is favourite. I think it gives too little weight to the draw.',probabilities:{home_win:50,draw:27,away_win:23,over_2_5:47,under_2_5:53,btts_yes:49,btts_no:51},expected_goals:{home:1.55,away:0.98},confidence:'medium',data_quality:'fair',reasoning:['Home scoring is above the league average.','Away defence concedes more than average.'],risks:['Ten games is a small sample.','Team news is unknown.'],checks:['Confirm team news.','Confirm the current odds.']};
+const answer={main_prediction:{outcome:'home_win',reason:'The home side has the stronger record on both attack and defence.'},headline:'A home win is the most likely result, but not by a wide margin.',opinion:'The home side scores well at home and the visitors concede a lot away. I still expect a fairly tight game.',model_view:'I agree with the model that the home side is favourite. I think it gives too little weight to the draw.',probabilities:{home_win:50,draw:27,away_win:23,over_2_5:47,under_2_5:53,btts_yes:49,btts_no:51},expected_goals:{home:1.55,away:0.98},confidence:'medium',data_quality:'fair',reasoning:['Home scoring is above the league average.','Away defence concedes more than average.'],risks:['Ten games is a small sample.','Team news is unknown.'],checks:['Confirm team news.','Confirm the current odds.']};
 const interaction=(body,status='completed')=>({id:'v1_x',object:'interaction',status,steps:[{type:'thought',signature:'sig'},{type:'model_output',content:[{type:'text',text:typeof body==='string'?body:JSON.stringify(body)}]}],usage:{total_input_tokens:700,total_output_tokens:200,total_thought_tokens:90}});
 const reply=(status,body)=>({ok:status>=200&&status<300,status,text:async()=>typeof body==='string'?body:JSON.stringify(body)});
 function response(){return{headers:{},code:200,setHeader(k,v){this.headers[k]=v;return this},status(n){this.code=n;return this},json(x){this.body=x;return this}}}
@@ -83,7 +83,8 @@ test('returns the AI opinion with a calculated comparison against the model',asy
   mockFetch(()=>reply(200,interaction(answer)));
   const r=response();await handler(post(JSON.stringify({...input,odds:[[2.1,3.4,3.5],null,null]})),r);
   assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen');assert.deepEqual(r.body.skipped,[]);assert.equal(r.body.usage.output_tokens,200);
-  assert.deepEqual(r.body.analysis,answer,'already-consistent percentages come back unchanged');
+  assert.deepEqual(r.body.analysis,{...answer,main_prediction:{...answer.main_prediction,label:'Home win (Home FC)'}},'already-consistent percentages come back unchanged');
+  assert.deepEqual(r.body.comparison.main_prediction,{outcome:'Home win',ai_pct:50,model_pct:52.6,market_pct:45.1,model_agrees:true,model_top:'Home win',ai_flag:false});
   const c=r.body.comparison,home=c.outcomes[0],over=c.outcomes[3];
   assert.deepEqual(c.outcomes.map(o=>o.outcome),handler.OUTCOMES);assert.equal(home.ai_pct,50);assert.equal(home.model_pct,52.6);assert.equal(home.difference_pp,-2.6);
   assert.equal(home.market_pct,45.1);assert.equal(home.ai_edge_pp,4.9);assert.equal(home.ai_flag,false,'AI edge below 5 points is not flagged');assert.equal(home.model_flag,true);
@@ -95,7 +96,7 @@ test('returns the AI opinion with a calculated comparison against the model',asy
 });
 
 test('AI value flags use the same filter as the model, applied to the AI numbers',async()=>{
-  const bold={...answer,probabilities:{...answer.probabilities,home_win:20,draw:25,away_win:55}};
+  const bold={...answer,main_prediction:{outcome:'away_win',reason:'x'},probabilities:{...answer.probabilities,home_win:20,draw:25,away_win:55}};
   mockFetch(()=>reply(200,interaction(bold)));
   let r=response();await handler(post({...input,odds:[[2.1,3.4,3.5],null,null]}),r);
   let away=r.body.comparison.outcomes[2];assert.equal(away.ai_flag,true);assert.equal(away.model_flag,false);assert.equal(away.ai_edge_pp,27.9);assert.deepEqual(r.body.comparison.most_likely_result,{ai:'Away win',model:'Home win'});
@@ -165,6 +166,36 @@ test('connection check asks Google about each model without generating text',asy
   r=response();await handler({method:'GET',headers:{},query:{check:'1'}},r);assert.equal(r.body.check.key_accepted,false);assert.equal(JSON.stringify(r.body).includes(KEY),false);
 });
 
+test('the main prediction must be valid and agree with the AI own probabilities',()=>{
+  const clean=(main_prediction,probabilities={})=>handler.cleanAnalysis({...answer,main_prediction,probabilities:{...answer.probabilities,...probabilities}});
+  assert.deepEqual(clean({outcome:'under_2_5',reason:' Both  teams score little. ',extra:1}).main_prediction,{outcome:'under_2_5',reason:'Both teams score little.'});
+  assert.equal(clean({outcome:'btts_no',reason:'x'}).main_prediction.outcome,'btts_no');
+  assert.equal(clean({outcome:'over_2_5',reason:'x'},{over_2_5:50,under_2_5:50}).main_prediction.outcome,'over_2_5','an exact tie is allowed');
+  assert.throws(()=>clean({outcome:'draw',reason:'x'}),/not the most likely outcome in its own market/);
+  assert.throws(()=>clean({outcome:'over_2_5',reason:'x'}),/not the most likely outcome/);
+  assert.throws(()=>clean({outcome:'btts_yes',reason:'x'}),/not the most likely outcome/);
+  for(const bad of [undefined,null,'home_win',{outcome:'Home win',reason:'x'},{outcome:'home_win'},{outcome:'home_win',reason:''},{outcome:'correct_score',reason:'x'}])assert.throws(()=>clean(bad),/no valid main prediction/,JSON.stringify(bad));
+  assert.deepEqual(handler.SCHEMA.properties.main_prediction.properties.outcome.enum,handler.KEYS);assert.ok(handler.SCHEMA.required.includes('main_prediction'));
+  assert.match(handler.SYSTEM_INSTRUCTION,/Give one main prediction/);
+});
+
+test('the main prediction is set against the model and the market',async()=>{
+  const view=(main_prediction,probabilities,body)=>{const c=handler.buildCase(body);return handler.compareViews(handler.cleanAnalysis({...answer,main_prediction:{reason:'x',...main_prediction},probabilities:{...answer.probabilities,...probabilities}}),c.model);};
+  const priced={...input,odds:[[2.1,3.4,3.5],null,null]};
+  let c=view({outcome:'home_win'},{},priced);
+  assert.equal(Client.predictionSummary(c),'The AI gives this 50.0%. The model agrees: it gives 52.6%, also its most likely outcome in this market. The bookmaker’s odds imply 45.1%.');
+  c=view({outcome:'under_2_5'},{},priced);
+  assert.deepEqual(c.main_prediction,{outcome:'Under 2.5',ai_pct:53,model_pct:47.9,market_pct:null,model_agrees:false,model_top:'Over 2.5',ai_flag:false});
+  assert.equal(Client.predictionSummary(c),'The AI gives this 53.0%. The model disagrees: it gives 47.9% and makes Over 2.5 more likely.');
+  c=view({outcome:'away_win'},{home_win:20,draw:25,away_win:55},priced);
+  assert.equal(c.main_prediction.model_agrees,false);assert.equal(c.main_prediction.model_top,'Home win');assert.equal(c.main_prediction.ai_flag,true);assert.equal(c.main_prediction.market_pct,27.1);
+  // an answer whose pick contradicts its own numbers is skipped and the next model is used
+  mockFetch((url,options)=>JSON.parse(options.body).model==='gemini-4-hydrogen'?reply(200,interaction({...answer,main_prediction:{outcome:'draw',reason:'x'}})):reply(200,interaction(answer)));
+  const r=response();await handler(post(input),r);
+  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-3.8-flash');assert.match(r.body.skipped[0].detail,/main prediction was not the most likely/);assert.equal(r.body.analysis.main_prediction.label,'Home win (Home FC)');
+  assert.deepEqual(handler.KEYS.map(k=>handler.pickLabel(k,{home_team:'Home team',away_team:'Vipers'})),['Home win','Draw','Away win (Vipers)','Over 2.5 goals','Under 2.5 goals','Both teams to score: yes','Both teams to score: no']);assert.equal(handler.pickLabel('home_win'),'Home win');
+});
+
 const KEY2='second-key-0123456789abcdefghij',KEY3='third-key-0123456789abcdefghijk';
 const usedKey=c=>c.options.headers['x-goog-api-key'];
 
@@ -230,7 +261,7 @@ test('browser helper builds the payload and surfaces server errors',async()=>{
 });
 
 test('browser helper describes agreement and value from the server comparison',()=>{
-  const view=(probabilities,body)=>{const c=handler.buildCase(body);return handler.compareViews(handler.cleanAnalysis({...answer,probabilities:{...answer.probabilities,...probabilities}}),c.model);};
+  const view=(probabilities,body)=>{const c=handler.buildCase(body),p={...answer.probabilities,...probabilities},top=['home_win','draw','away_win'].reduce((a,b)=>p[b]>p[a]?b:a);return handler.compareViews(handler.cleanAnalysis({...answer,main_prediction:{outcome:top,reason:'x'},probabilities:p}),c.model);};
   const priced={...input,odds:[[2.1,3.4,3.5],null,null]};
   let c=view({},priced);
   assert.equal(Client.agreement(c),'The AI and the model both make Home win the most likely result. Biggest gap: Over 2.5, where the AI gives 47.0% and the model 52.1%.');
