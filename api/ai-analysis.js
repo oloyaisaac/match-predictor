@@ -35,8 +35,16 @@ const percent = description => ({ type: 'number', minimum: 0, maximum: 100, desc
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['headline', 'opinion', 'model_view', 'probabilities', 'expected_goals', 'confidence', 'data_quality', 'reasoning', 'risks', 'checks'],
+  required: ['main_prediction', 'headline', 'opinion', 'model_view', 'probabilities', 'expected_goals', 'confidence', 'data_quality', 'reasoning', 'risks', 'checks'],
   properties: {
+    main_prediction: {
+      type: 'object', additionalProperties: false, required: ['outcome', 'reason'],
+      description: 'Your main prediction for this match: the one outcome you stand behind most.',
+      properties: {
+        outcome: { type: 'string', enum: KEYS, description: 'The single outcome you predict. It must be the most likely outcome in its own market according to your probabilities.' },
+        reason: { type: 'string', description: 'One or two short sentences saying why this is your main prediction.' }
+      }
+    },
     headline: { type: 'string', description: 'One short sentence stating which result you think is most likely and how strongly.' },
     opinion: { type: 'string', description: 'Two to four short sentences giving your own view of how this match is likely to go.' },
     model_view: { type: 'string', description: 'Two to four short sentences on the tool\'s statistical model: where you agree with its numbers, where you disagree and why. If it flags an outcome as possible value, say whether you find the flag believable.' },
@@ -73,7 +81,8 @@ const SYSTEM_INSTRUCTION = [
   '3. Give your own probability in percent for every outcome, and your own expected goals for each team. Home win, draw and away win must total 100. Over and under must total 100. Both-teams-to-score yes and no must total 100. Keep the three markets consistent with each other and with your expected goals.',
   '4. Your numbers are your own. Do not copy the model\'s figures by default, and do not move away from them just to look different. Where you agree with the model your numbers may be close to it; where your judgement differs, your numbers must show it.',
   '5. In model_view, say plainly where you agree with the model, where you disagree and why. If the model flags an outcome as possible value, say whether you find that believable given the sample sizes and the market.',
-  '6. Take a position. The headline must say which result you think is most likely and how strongly. Do not hedge everything. If the data is too thin to support a view, say so plainly and set confidence to low.',
+  '6. Give one main prediction: the single outcome, from any of the three markets, that you stand behind most. It must be the most likely outcome in its own market according to your own probabilities, so never pick the less likely side. Choose the one you judge most dependable given the data, not simply the biggest number. It is a prediction, not a recommendation to bet.',
+  '6b. Take a position. The headline must say which result you think is most likely and how strongly. Do not hedge everything. If the data is too thin to support a view, say so plainly and set confidence to low.',
   '7. Bookmaker odds, when present, are evidence: they reflect information these statistics lack, but they include a margin. You may disagree with them. If your probabilities differ clearly from the market probabilities, explain why in your reasoning.',
   '8. Do not invent statistics. Quote figures as given.',
   '9. Never promise an outcome, never tell the reader to place a bet and never suggest stake sizes.',
@@ -176,9 +185,14 @@ function cleanAnalysis(raw) {
     if (Math.abs(total - 100) > SUM_TOLERANCE) throw new Error(`The answer's probabilities for ${group.join(', ')} added up to ${round(total, 1)}%, not 100%.`);
     group.forEach((key, i) => { probabilities[key] = values[i] / total; }); // stored as fractions that sum to exactly 1
   }
+  // The main prediction must agree with the AI's own numbers: it cannot be the less likely side of its market.
+  const pick = raw.main_prediction || {}, pickReason = text(pick.reason, 400);
+  if (!KEYS.includes(pick.outcome) || !pickReason) throw new Error('The answer had no valid main prediction.');
+  const pickGroup = KEY_GROUPS.find(group => group.includes(pick.outcome));
+  if (probabilities[pick.outcome] < Math.max(...pickGroup.map(key => probabilities[key])) - 1e-9) throw new Error('The main prediction was not the most likely outcome in its own market.');
   const goals = raw.expected_goals || {};
   for (const key of ['home', 'away']) if (typeof goals[key] !== 'number' || !Number.isFinite(goals[key]) || goals[key] < 0 || goals[key] > 8) throw new Error('The answer had no valid expected goals.');
-  return { headline, opinion, model_view: modelView, probabilities, expected_goals: { home: round(goals.home, 2), away: round(goals.away, 2) }, confidence: raw.confidence, data_quality: raw.data_quality, reasoning, risks, checks };
+  return { main_prediction: { outcome: pick.outcome, reason: pickReason }, headline, opinion, model_view: modelView, probabilities, expected_goals: { home: round(goals.home, 2), away: round(goals.away, 2) }, confidence: raw.confidence, data_quality: raw.data_quality, reasoning, risks, checks };
 }
 
 // Lines the AI's own numbers up against the strategy model and the bookmaker, applying the
@@ -198,7 +212,15 @@ function compareViews(analysis, model) {
     });
   }));
   const top = key => outcomes.slice(0, 3).reduce((best, o) => (o[key] > best[key] ? o : best)).outcome;
+  // How the model and the market see the AI's main prediction.
+  const pickIndex = KEYS.indexOf(analysis.main_prediction.outcome), picked = outcomes[pickIndex];
+  const market = GROUPS.findIndex(group => group.includes(picked.outcome)), rivals = outcomes.filter(o => GROUPS[market].includes(o.outcome));
+  const modelTop = rivals.reduce((best, o) => (o.model_pct > best.model_pct ? o : best));
   return {
+    main_prediction: {
+      outcome: picked.outcome, ai_pct: picked.ai_pct, model_pct: picked.model_pct, market_pct: picked.market_pct,
+      model_agrees: picked.model_pct >= modelTop.model_pct, model_top: modelTop.outcome, ai_flag: picked.ai_flag
+    },
     outcomes,
     most_likely_result: { ai: top('ai_pct'), model: top('model_pct') },
     expected_goals: { ai: analysis.expected_goals, model: { home: round(model.result.homeGoals, 2), away: round(model.result.awayGoals, 2) } },
@@ -207,10 +229,18 @@ function compareViews(analysis, model) {
 }
 
 // What the browser receives: percentages rather than fractions.
-function publicAnalysis(analysis) {
+// Wording for the main prediction box. Team names are added only when the user supplied them.
+function pickLabel(outcome, match) {
+  const named = (label, name, fallback) => (name && name !== fallback ? `${label} (${name})` : label);
+  return {
+    home_win: named('Home win', match?.home_team, 'Home team'), draw: 'Draw', away_win: named('Away win', match?.away_team, 'Away team'),
+    over_2_5: 'Over 2.5 goals', under_2_5: 'Under 2.5 goals', btts_yes: 'Both teams to score: yes', btts_no: 'Both teams to score: no'
+  }[outcome];
+}
+function publicAnalysis(analysis, match) {
   const probabilities = {};
   for (const key of KEYS) probabilities[key] = round(analysis.probabilities[key] * 100, 1);
-  return { ...analysis, probabilities };
+  return { ...analysis, main_prediction: { ...analysis.main_prediction, label: pickLabel(analysis.main_prediction.outcome, match) }, probabilities };
 }
 
 function modelChain(env) {
@@ -400,7 +430,7 @@ async function handler(req, res) {
     const wait = rateLimited(req, now);
     if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many AI requests. Please wait a few minutes.', { code: 'rate_limited' }); }
     const result = await analyse(facts, { keys, models, fetcher });
-    return res.status(200).json({ model: result.model, analysis: publicAnalysis(result.analysis), comparison: compareViews(result.analysis, model), usage: result.usage, skipped: result.attempts });
+    return res.status(200).json({ model: result.model, analysis: publicAnalysis(result.analysis, facts.match), comparison: compareViews(result.analysis, model), usage: result.usage, skipped: result.attempts });
   } catch (err) {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
     console.error('ai-analysis failed:', err?.message);
@@ -409,4 +439,4 @@ async function handler(req, res) {
 }
 
 module.exports = handler;
-Object.assign(module.exports, { DEFAULT_MODELS, OUTCOMES, KEYS, SCHEMA, SYSTEM_INSTRUCTION, buildCase, cleanAnalysis, compareViews, publicAnalysis, cleanName, modelChain, KEY_NAMES, readKeys, requestBody, outputText, upstreamError, analyse, _reset() { hits.clear(); checkCache = null; } });
+Object.assign(module.exports, { DEFAULT_MODELS, OUTCOMES, KEYS, SCHEMA, SYSTEM_INSTRUCTION, buildCase, cleanAnalysis, compareViews, publicAnalysis, pickLabel, cleanName, modelChain, KEY_NAMES, readKeys, requestBody, outputText, upstreamError, analyse, _reset() { hits.clear(); checkCache = null; } });

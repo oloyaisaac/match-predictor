@@ -135,6 +135,10 @@ before and the AI buttons stay disabled.
   and with odds its edge, expected return and value flags). The server function
   `api/ai-analysis.js` recomputes the model itself with `strategy.js`, so the browser
   cannot feed the AI made-up results.
+- **Main prediction:** the AI names the one outcome it stands behind most, shown at the
+  top of its answer with the model's and the market's probability for the same outcome.
+  The server rejects a pick that is not the most likely outcome in its own market by the
+  AI's own numbers.
 - **What it is asked to do:** weigh both and give its own numbers, not repeat the model's,
   and say where it agrees or disagrees with the model and whether a value flag is
   believable.

@@ -28,6 +28,13 @@ function analyse(detail,fetcher){
 }
 function describeAttempts(attempts){return (attempts||[]).map(a=>`${a.model}${a.key?' (key '+a.key+')':''}: ${a.status&&a.status!==200?a.status+' ':''}${String(a.detail||'failed').replace(/[.\s]+$/,'')}`).join(' · ');}
 const list=items=>items.map(o=>o.outcome).join(', ');
+// One line placing the AI's main prediction next to the model and the market. Arithmetic only.
+function predictionSummary(c){
+  const m=c.main_prediction,parts=[`The AI gives this ${m.ai_pct.toFixed(1)}%.`];
+  parts.push(m.model_agrees?`The model agrees: it gives ${m.model_pct.toFixed(1)}%, also its most likely outcome in this market.`:`The model disagrees: it gives ${m.model_pct.toFixed(1)}% and makes ${m.model_top} more likely.`);
+  if(m.market_pct!==null)parts.push(`The bookmaker’s odds imply ${m.market_pct.toFixed(1)}%.`);
+  return parts.join(' ');
+}
 // Plain sentences comparing the AI's own numbers with the strategy model. Pure arithmetic on the server's comparison.
 function agreement(c){
   const ai=c.most_likely_result.ai,model=c.most_likely_result.model;
@@ -46,6 +53,6 @@ function valueSummary(c){
   if(modelOnly.length)parts.push(`The model flags ${list(modelOnly)}, but the AI’s own numbers do not support it.`);
   return parts.length?parts.join(' '):'On the odds entered, neither the AI nor the model finds an outcome that passes the value filters.';
 }
-const api={ENDPOINT,QUALITY_LABEL,CONFIDENCE_LABEL,payload,status,check,analyse,describeAttempts,agreement,valueSummary};
+const api={ENDPOINT,QUALITY_LABEL,CONFIDENCE_LABEL,payload,status,check,analyse,describeAttempts,agreement,valueSummary,predictionSummary};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.AiAnalyst=api;
 })(typeof globalThis!=='undefined'?globalThis:this);
