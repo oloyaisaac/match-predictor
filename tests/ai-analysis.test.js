@@ -3,7 +3,7 @@ const handler=require('../api/ai-analysis.js');const Client=require('../ai-analy
 
 const KEY='test-key-0123456789abcdefghij';
 const input={homeTeam:'Home FC',awayTeam:'Away United',leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1.0},away:{n:10,scored:1.1,conceded:1.6}};
-const answer={headline:'The home side is favoured by the numbers.',summary:'The model expects more home goals than away goals.',data_quality:'fair',key_points:['Home scoring is above the league average.','Away defence concedes more than average.'],flag_review:[],risks:['Ten games is a small sample.','Goals are assumed independent.'],checks:['Confirm team news.','Confirm the current odds.']};
+const answer={headline:'A home win is the most likely result, but not by a wide margin.',opinion:'The home side scores well at home and the visitors concede a lot away. I still expect a fairly tight game.',model_view:'I agree with the model that the home side is favourite. I think it gives too little weight to the draw.',probabilities:{home_win:50,draw:27,away_win:23,over_2_5:47,under_2_5:53,btts_yes:49,btts_no:51},expected_goals:{home:1.55,away:0.98},confidence:'medium',data_quality:'fair',reasoning:['Home scoring is above the league average.','Away defence concedes more than average.'],risks:['Ten games is a small sample.','Team news is unknown.'],checks:['Confirm team news.','Confirm the current odds.']};
 const interaction=(body,status='completed')=>({id:'v1_x',object:'interaction',status,steps:[{type:'thought',signature:'sig'},{type:'model_output',content:[{type:'text',text:typeof body==='string'?body:JSON.stringify(body)}]}],usage:{total_input_tokens:700,total_output_tokens:200,total_thought_tokens:90}});
 const reply=(status,body)=>({ok:status>=200&&status<300,status,text:async()=>typeof body==='string'?body:JSON.stringify(body)});
 function response(){return{headers:{},code:200,setHeader(k,v){this.headers[k]=v;return this},status(n){this.code=n;return this},json(x){this.body=x;return this}}}
@@ -19,18 +19,32 @@ test('default model chain uses only current free-tier models, with a validated o
   assert.deepEqual(handler.modelChain({GEMINI_MODEL:'gemini-5-neon, ../bad, gemini-3.8-flash'}),['gemini-5-neon','gemini-3.8-flash','gemini-4-hydrogen','gemini-3.5-flash-lite']);
 });
 
-test('facts are recomputed on the server and include odds comparisons',()=>{
-  const facts=handler.buildFacts({...input,odds:[[1.5,6,9],null,null]});
-  assert.equal(facts.model.outcomes.length,7);assert.equal(facts.match.home_team,'Home FC');
-  const home=facts.model.outcomes[0],over=facts.model.outcomes[3];
-  assert.equal(home.bookmaker_odds,1.5);assert.equal(typeof home.edge_pct_points,'number');assert.equal(over.bookmaker_odds,null);assert.equal(over.flagged_possible_value,false);
-  assert.ok(Math.abs(facts.model.outcomes.slice(0,3).reduce((s,o)=>s+o.model_probability_pct,0)-100)<0.2);
-  const big=handler.buildFacts({...input,odds:[[9,9,1.1],null,null]});assert.equal(big.model.outcomes[0].flagged_possible_value,true);
+test('the AI is given everything on the page: the raw data and the model analysis',()=>{
+  const {facts,model}=handler.buildCase({...input,odds:[[2.1,3.4,3.5],null,null]});
+  assert.deepEqual(Object.keys(facts),['match','raw_data','statistical_model_analysis']);assert.equal(facts.match.home_team,'Home FC');
+  const raw=facts.raw_data,sm=facts.statistical_model_analysis;
+  assert.deepEqual(Object.keys(raw),['league_average_goals_per_match','home_team_in_home_games','away_team_in_away_games','bookmaker_odds']);
+  assert.deepEqual(raw.home_team_in_home_games,{games_sampled:10,scored_per_match:1.8,conceded_per_match:1});assert.deepEqual(raw.league_average_goals_per_match,{home_teams:1.5,away_teams:1.2});
+  assert.deepEqual(raw.bookmaker_odds.outcomes,[{outcome:'Home win',decimal_odds:2.1,market_probability_pct:45.1},{outcome:'Draw',decimal_odds:3.4,market_probability_pct:27.9},{outcome:'Away win',decimal_odds:3.5,market_probability_pct:27.1}]);
+  // the model's analysis is recomputed on the server and matches strategy.js exactly
+  assert.deepEqual(sm.expected_goals,{home:1.71,away:1.05});assert.deepEqual(sm.outcomes.map(o=>o.outcome),handler.OUTCOMES);
+  sm.outcomes.forEach((o,k)=>assert.equal(o.model_probability_pct,Number((model.result.probabilities.flat()[k]*100).toFixed(1))));
+  assert.deepEqual(sm.outcomes[0],{outcome:'Home win',model_probability_pct:52.6,market_probability_pct:45.1,model_edge_points:7.5,model_expected_return_pct:10.5,flagged_as_possible_value:true});
+  assert.deepEqual(sm.outcomes[3],{outcome:'Over 2.5',model_probability_pct:52.1},'no odds for a market means no market fields');
+  assert.match(sm.value_filter,/Sample-size requirement met: yes/);assert.match(sm.method,/Poisson/);
+  const small=handler.buildCase({...input,home:{...input.home,n:4},odds:[[2.1,3.4,3.5],null,null]}).facts.statistical_model_analysis;
+  assert.match(small.value_filter,/met: no/);assert.equal(small.outcomes.some(o=>o.flagged_as_possible_value),false);
+  const bare=handler.buildCase(input).facts;assert.equal(bare.raw_data.bookmaker_odds,'none supplied');assert.match(bare.statistical_model_analysis.value_filter,/No odds were supplied/);
+  // and all of it reaches Google
+  const prompt=handler.requestBody('gemini-4-hydrogen',facts).input;
+  for(const sent of ['"scored_per_match":1.8','"decimal_odds":2.1','"model_probability_pct":52.6','"expected_goals":{"home":1.71,"away":1.05}','"flagged_as_possible_value":true'])assert.equal(prompt.includes(sent),true,sent);
+  assert.match(handler.SYSTEM_INSTRUCTION,/evidence for you to weigh, not an answer to repeat/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not copy the model's figures/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/Use only the data in the JSON/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not use anything you remember about those teams/);assert.match(handler.SYSTEM_INSTRUCTION,/never tell the reader to place a bet/);
 });
 
 test('rejects invalid inputs and incomplete odds',()=>{
   for(const bad of [null,[],'x',{},{...input,home:{n:2.5,scored:1,conceded:1}},{...input,leagueHome:'1.5'},{...input,odds:[[2,null,3],null,null]},{...input,odds:[[2,3],null,null]},{...input,odds:'2,3,4'}])
-    assert.throws(()=>handler.buildFacts(bad),e=>e.status===400,JSON.stringify(bad));
+    assert.throws(()=>handler.buildCase(bad),e=>e.status===400,JSON.stringify(bad));
 });
 
 test('team names are reduced to safe label characters',()=>{
@@ -41,10 +55,10 @@ test('team names are reduced to safe label characters',()=>{
 });
 
 test('request follows the current Interactions API shape',()=>{
-  const body=handler.requestBody('gemini-4-hydrogen',handler.buildFacts(input));
-  assert.equal(body.model,'gemini-4-hydrogen');assert.equal(body.store,false);assert.equal(typeof body.system_instruction,'string');assert.match(body.input,/"expected_goals"/);
+  const body=handler.requestBody('gemini-4-hydrogen',handler.buildCase(input).facts);
+  assert.equal(body.model,'gemini-4-hydrogen');assert.equal(body.store,false);assert.equal(typeof body.system_instruction,'string');assert.match(body.input,/"scored_per_match":1.8/);
   assert.deepEqual(body.response_format,{type:'text',mime_type:'application/json',schema:handler.SCHEMA});
-  assert.equal(body.generation_config.thinking_level,'low');
+  assert.equal(body.generation_config.thinking_level,'medium');assert.deepEqual(body.response_format.schema.properties.probabilities.required,handler.KEYS);assert.ok(body.response_format.schema.required.includes('model_view'));
   for(const banned of ['temperature','top_p','top_k'])assert.equal(banned in body.generation_config,false);
 });
 
@@ -65,17 +79,32 @@ test('refuses other methods, other sites, bad input and a missing key before cal
   assert.equal(calls.length,0);
 });
 
-test('returns a validated analysis from the first model',async()=>{
+test('returns the AI opinion with a calculated comparison against the model',async()=>{
   mockFetch(()=>reply(200,interaction(answer)));
-  const r=response();await handler(post(JSON.stringify(input)),r);
-  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen');assert.deepEqual(r.body.analysis,answer);assert.deepEqual(r.body.skipped,[]);assert.equal(r.body.usage.output_tokens,200);
+  const r=response();await handler(post(JSON.stringify({...input,odds:[[2.1,3.4,3.5],null,null]})),r);
+  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen');assert.deepEqual(r.body.skipped,[]);assert.equal(r.body.usage.output_tokens,200);
+  assert.deepEqual(r.body.analysis,answer,'already-consistent percentages come back unchanged');
+  const c=r.body.comparison,home=c.outcomes[0],over=c.outcomes[3];
+  assert.deepEqual(c.outcomes.map(o=>o.outcome),handler.OUTCOMES);assert.equal(home.ai_pct,50);assert.equal(home.model_pct,52.6);assert.equal(home.difference_pp,-2.6);
+  assert.equal(home.market_pct,45.1);assert.equal(home.ai_edge_pp,4.9);assert.equal(home.ai_flag,false,'AI edge below 5 points is not flagged');assert.equal(home.model_flag,true);
+  assert.equal(over.market_pct,null);assert.equal(over.ai_edge_pp,null);assert.equal(over.ai_flag,false);
+  assert.deepEqual(c.most_likely_result,{ai:'Home win',model:'Home win'});assert.deepEqual(c.expected_goals,{ai:{home:1.55,away:0.98},model:{home:1.71,away:1.05}});
   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://generativelanguage.googleapis.com/v1beta/interactions');
   assert.equal(calls[0].options.method,'POST');assert.equal(calls[0].options.headers['x-goog-api-key'],KEY);assert.equal(calls[0].url.includes(KEY),false);
   assert.equal(JSON.parse(calls[0].options.body).model,'gemini-4-hydrogen');assert.equal(JSON.stringify(r.body).includes(KEY),false);
 });
 
+test('AI value flags use the same filter as the model, applied to the AI numbers',async()=>{
+  const bold={...answer,probabilities:{...answer.probabilities,home_win:20,draw:25,away_win:55}};
+  mockFetch(()=>reply(200,interaction(bold)));
+  let r=response();await handler(post({...input,odds:[[2.1,3.4,3.5],null,null]}),r);
+  let away=r.body.comparison.outcomes[2];assert.equal(away.ai_flag,true);assert.equal(away.model_flag,false);assert.equal(away.ai_edge_pp,27.9);assert.deepEqual(r.body.comparison.most_likely_result,{ai:'Away win',model:'Home win'});
+  r=response();await handler(post({...input,home:{...input.home,n:4},odds:[[2.1,3.4,3.5],null,null]}),r);
+  assert.equal(r.body.comparison.sample_filter_met,false);assert.equal(r.body.comparison.outcomes.some(o=>o.ai_flag||o.model_flag),false,'small samples disable flags for both');
+});
+
 test('skips a model that is missing, over quota, cut off or malformed and uses the next',async()=>{
-  for(const first of [reply(404,{error:{code:404,message:'models/gemini-4-hydrogen is not found',status:'NOT_FOUND'}}),reply(429,{error:{message:'Quota exceeded',status:'RESOURCE_EXHAUSTED'}}),reply(200,interaction(answer,'incomplete')),reply(200,interaction('{"headline":')),reply(200,interaction({...answer,data_quality:'excellent'})),reply(503,'upstream unavailable')]){
+  for(const first of [reply(404,{error:{code:404,message:'models/gemini-4-hydrogen is not found',status:'NOT_FOUND'}}),reply(429,{error:{message:'Quota exceeded',status:'RESOURCE_EXHAUSTED'}}),reply(200,interaction(answer,'incomplete')),reply(200,interaction('{"headline":')),reply(200,interaction({...answer,data_quality:'excellent'})),reply(200,interaction({...answer,probabilities:{...answer.probabilities,draw:40}})),reply(503,'upstream unavailable')]){
     handler._reset();mockFetch((url,options,n)=>n===1?first:reply(200,interaction(answer)));
     const r=response();await handler(post(input),r);
     assert.equal(r.code,200);assert.equal(r.body.model,'gemini-3.8-flash');assert.equal(r.body.skipped.length,1);assert.equal(r.body.skipped[0].model,'gemini-4-hydrogen');assert.equal(calls.length,2);
@@ -105,13 +134,18 @@ test('reports quota exhaustion and total failure with per-model details',async()
   r=response();await handler(post(input),r);assert.equal(r.code,502);assert.equal(r.body.code,'upstream');assert.deepEqual(r.body.attempts.map(a=>a.status),[404,500,500]);
 });
 
-test('AI output is treated as untrusted: unflagged reviews dropped and text capped',()=>{
-  const facts=handler.buildFacts({...input,odds:[[9,9,1.1],null,null]});
-  const flagged=facts.model.outcomes.filter(o=>o.flagged_possible_value).map(o=>o.outcome);assert.ok(flagged.includes('Home win'));assert.equal(flagged.includes('Over 2.5'),false);
-  const cleaned=handler.cleanAnalysis({...answer,headline:'H'.repeat(1000),extra:'ignored',key_points:['a','b','c','d','e','f',7,''],flag_review:[{outcome:'Home win',verdict:'likely_model_error',reason:'Edge is too large.'},{outcome:'Home win',verdict:'plausible',reason:'duplicate'},{outcome:'Over 2.5',verdict:'plausible',reason:'not flagged'},{outcome:'Draw',verdict:'certain',reason:'bad verdict'}]},facts);
-  assert.equal(cleaned.headline.length,220);assert.equal('extra' in cleaned,false);assert.deepEqual(cleaned.key_points,['a','b','c','d']);
-  assert.deepEqual(cleaned.flag_review.filter(f=>f.outcome==='Home win'),[{outcome:'Home win',verdict:'likely_model_error',reason:'Edge is too large.'}]);assert.equal(cleaned.flag_review.some(f=>f.outcome==='Over 2.5'),false);
-  assert.throws(()=>handler.cleanAnalysis({...answer,summary:''},facts));assert.throws(()=>handler.cleanAnalysis({...answer,risks:[]},facts));assert.throws(()=>handler.cleanAnalysis('text',facts));
+test('AI output is treated as untrusted: text capped, probabilities checked and normalised',()=>{
+  const cleaned=handler.cleanAnalysis({...answer,headline:'H'.repeat(1000),extra:'ignored',reasoning:['a','b','c','d','e','f',7,''],probabilities:{home_win:51,draw:27,away_win:24,over_2_5:47,under_2_5:53,btts_yes:49,btts_no:51}});
+  assert.equal(cleaned.headline.length,220);assert.equal('extra' in cleaned,false);assert.deepEqual(cleaned.reasoning,['a','b','c','d','e']);
+  const p=cleaned.probabilities;assert.ok(Math.abs(p.home_win+p.draw+p.away_win-1)<1e-12,'a 102% market is rescaled to 100%');assert.ok(Math.abs(p.home_win-0.5)<1e-12);
+  assert.deepEqual(handler.publicAnalysis(cleaned).probabilities,{home_win:50,draw:26.5,away_win:23.5,over_2_5:47,under_2_5:53,btts_yes:49,btts_no:51});
+  const bad=change=>()=>handler.cleanAnalysis({...answer,...change});
+  assert.throws(bad({probabilities:{...answer.probabilities,draw:40}}),/added up to 113%/);
+  assert.throws(bad({probabilities:{...answer.probabilities,over_2_5:-5,under_2_5:105}}),/impossible probability/);
+  assert.throws(bad({probabilities:{...answer.probabilities,btts_yes:'49'}}),/impossible probability/);
+  assert.throws(bad({probabilities:{home_win:50,draw:27,away_win:23}}),/impossible probability/);assert.throws(bad({probabilities:undefined}));
+  assert.throws(bad({expected_goals:{home:1.5}}),/expected goals/);assert.throws(bad({expected_goals:{home:1.5,away:99}}),/expected goals/);
+  assert.throws(bad({confidence:'certain'}),/confidence/);assert.throws(bad({model_view:''}),/thinks of the model/);assert.throws(bad({model_view:undefined}),/thinks of the model/);assert.throws(bad({opinion:''}));assert.throws(bad({risks:[]}));assert.throws(()=>handler.cleanAnalysis('text'));
 });
 
 test('limits repeated AI requests from one address',async()=>{
@@ -134,10 +168,27 @@ test('connection check asks Google about each model without generating text',asy
 test('browser helper builds the payload and surfaces server errors',async()=>{
   const detail={input:{leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1,extra:1},away:{n:9,scored:1.1,conceded:1.6}},odds:[[2,3,4],[null,null],[null,null]],homeTeam:'H',awayTeam:'A'};
   assert.deepEqual(Client.payload(detail),{homeTeam:'H',awayTeam:'A',leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1},away:{n:9,scored:1.1,conceded:1.6},odds:detail.odds});
-  assert.equal(handler.buildFacts(Client.payload(detail)).model.outcomes[0].bookmaker_odds,2,'client payload is accepted by the server');
+  assert.equal(handler.buildCase(Client.payload(detail)).facts.raw_data.bookmaker_odds.outcomes[0].decimal_odds,2,'client payload is accepted by the server');
   let seen;const ok=await Client.analyse(detail,async(url,options)=>{seen={url,options};return{ok:true,status:200,json:async()=>({model:'m',analysis:answer})}});
   assert.equal(seen.url,'/api/ai-analysis');assert.equal(seen.options.method,'POST');assert.equal(ok.model,'m');
   await assert.rejects(Client.analyse(detail,async()=>({ok:false,status:502,json:async()=>({error:'No model answered.',code:'upstream',attempts:[{model:'gemini-4-hydrogen',status:404,detail:'not found'}]})})),e=>e.message==='No model answered.'&&e.code==='upstream'&&Client.describeAttempts(e.attempts)==='gemini-4-hydrogen: 404 not found');
   await assert.rejects(Client.status(async()=>({ok:false,status:404,json:async()=>{throw new Error('html')}})),/needs the Vercel deployment/);
   await assert.rejects(Client.status(async()=>{throw new TypeError('offline')}),/Could not reach/);
+});
+
+test('browser helper describes agreement and value from the server comparison',()=>{
+  const view=(probabilities,body)=>{const c=handler.buildCase(body);return handler.compareViews(handler.cleanAnalysis({...answer,probabilities:{...answer.probabilities,...probabilities}}),c.model);};
+  const priced={...input,odds:[[2.1,3.4,3.5],null,null]};
+  let c=view({},priced);
+  assert.equal(Client.agreement(c),'The AI and the model both make Home win the most likely result. Biggest gap: Over 2.5, where the AI gives 47.0% and the model 52.1%.');
+  assert.equal(Client.valueSummary(c),'The model flags Home win, but the AI’s own numbers do not support it.');
+  c=view({home_win:20,draw:25,away_win:55},priced);
+  assert.match(Client.agreement(c),/^They disagree on the most likely result: the AI says Away win, the model says Home win\. Biggest gap: Home win/);
+  assert.equal(Client.valueSummary(c),'Only the AI flags possible value on: Away win. The model flags Home win, but the AI’s own numbers do not support it.');
+  c=view({home_win:55,draw:23,away_win:22},priced);assert.equal(Client.valueSummary(c),'Both the AI and the model flag possible value on: Home win.');
+  c=view({},input);assert.equal(Client.valueSummary(c),'No odds were entered, so there is no price comparison.');
+  c=view({},{...priced,odds:[[1.9,3.6,4.6],null,null]});assert.equal(Client.valueSummary(c),'On the odds entered, neither the AI nor the model finds an outcome that passes the value filters.');
+  c=view({home_win:20,draw:25,away_win:55},{...priced,away:{...input.away,n:3}});assert.match(Client.valueSummary(c),/^Fewer than 5 games/);
+  const m=handler.buildCase(input).model.result.probabilities,same={home_win:m[0][0]*100,draw:m[0][1]*100,away_win:m[0][2]*100,over_2_5:m[1][0]*100,under_2_5:m[1][1]*100,btts_yes:m[2][0]*100,btts_no:m[2][1]*100};
+  assert.match(Client.agreement(view(same,input)),/within 1 percentage point on every outcome\.$/);
 });
