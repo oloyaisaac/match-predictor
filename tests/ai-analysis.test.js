@@ -276,3 +276,50 @@ test('browser helper describes agreement and value from the server comparison',(
   const m=handler.buildCase(input).model.result.probabilities,same={home_win:m[0][0]*100,draw:m[0][1]*100,away_win:m[0][2]*100,over_2_5:m[1][0]*100,under_2_5:m[1][1]*100,btts_yes:m[2][0]*100,btts_no:m[2][1]*100};
   assert.match(Client.agreement(view(same,input)),/within 1 percentage point on every outcome\.$/);
 });
+
+test('stream announces each failed key before trying the next, including non-quota failures',async()=>{
+  process.env.GEMINI_API_KEY_2=KEY2;process.env.GEMINI_API_KEY_3=KEY3;
+  const events=[];const r=response();r.write=chunk=>{events.push(JSON.parse(chunk));};r.end=()=>{r.ended=true;};
+  mockFetch((url,options,n)=>{
+    if(n===2)assert.deepEqual(events.at(-1),{type:'retry',from:1,to:2,model:'gemini-4-hydrogen'});
+    if(n===3)assert.deepEqual(events.at(-1),{type:'retry',from:2,to:3,model:'gemini-4-hydrogen'});
+    if(n===1)return reply(503,{error:{message:'temporarily unavailable'}});
+    if(n===2)throw new TypeError('offline');
+    return reply(200,interaction(answer));
+  });
+  await handler(post(input,{accept:'application/x-ndjson'}),r);
+  assert.equal(r.ended,true);assert.match(r.headers['Content-Type'],/application\/x-ndjson/);
+  assert.deepEqual(calls.map(usedKey),[KEY,KEY2,KEY3]);
+  assert.deepEqual(events.map(e=>e.type),['started','retry','retry','result']);
+  assert.equal(events.at(-1).data.skipped.length,2);
+  assert.ok(![KEY,KEY2,KEY3].some(key=>JSON.stringify(events).includes(key)));
+});
+
+test('stream delivers terminal failure and validates before opening the stream',async()=>{
+  process.env.GEMINI_API_KEY_2=KEY2;process.env.GEMINI_API_KEY_3=KEY3;
+  let events=[];let r=response();r.write=chunk=>events.push(JSON.parse(chunk));r.end=()=>{r.ended=true;};
+  mockFetch(()=>reply(401,{error:{message:'Unauthenticated'}}));
+  await handler(post(input,{accept:'application/x-ndjson'}),r);
+  assert.deepEqual(events.map(e=>e.type),['started','retry','retry','error']);
+  assert.equal(events.at(-1).data.code,'key_rejected');assert.equal(r.ended,true);
+  events=[];r=response();r.write=chunk=>events.push(JSON.parse(chunk));r.end=()=>{};
+  await handler(post({}, {accept:'application/x-ndjson'}),r);
+  assert.equal(r.code,400);assert.equal(events.length,0);
+});
+
+test('browser reads streamed retries incrementally, handles failures and rejects incomplete streams',async()=>{
+  const detail={input:{leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1},away:{n:10,scored:1.1,conceded:1.6}}};
+  function streamed(chunks){return {ok:true,status:200,headers:{get:()=> 'application/x-ndjson'},body:new ReadableStream({start(controller){for(const chunk of chunks)controller.enqueue(new TextEncoder().encode(chunk));controller.close();}})};}
+  let progress=[];
+  const body=await Client.analyse(detail,async()=>streamed(['{"type":"retry","from":1,', '"to":2}\n{"type":"retry","from":2,"to":3}\n', '{"type":"result","data":{"model":"ok"}}\n']),event=>progress.push([event.from,event.to]));
+  assert.deepEqual(progress,[[1,2],[2,3]]);assert.equal(body.model,'ok');
+  await assert.rejects(Client.analyse(detail,async()=>streamed(['{"type":"error","data":{"error":"failed","code":"upstream","attempts":[]}}\n'])),e=>e.message==='failed'&&e.code==='upstream');
+  await assert.rejects(Client.analyse(detail,async()=>streamed(['{"type":"started"}\n'])),/ended before an answer/);
+});
+
+test('upstream errors cannot echo a configured key into the response',async()=>{
+  process.env.GEMINI_API_KEY_2=KEY2;
+  mockFetch((url,options)=>options.headers['x-goog-api-key']===KEY?reply(400,{error:{message:`API key ${KEY} was rejected`}}):reply(200,interaction(answer)));
+  const r=response();await handler(post(input),r);
+  assert.equal(r.code,200);assert.doesNotMatch(JSON.stringify(r.body),new RegExp(KEY));assert.match(r.body.skipped[0].detail,/\[redacted\]/);
+});

@@ -155,9 +155,9 @@ before and the AI buttons stay disabled.
   not advice.
 - **Where the key lives:** in a `GEMINI_API_KEY` environment variable on the Vercel
   project. It is never sent to the browser and must never be committed to this repository.
-- **Spare keys:** optional `GEMINI_API_KEY_2` and `GEMINI_API_KEY_3` variables. When a key
-  runs out of quota (or Google rejects it) the same model is retried with the next key
-  before falling back to a weaker model. Google counts quota per project, not per key, so a
+- **Spare keys:** optional `GEMINI_API_KEY_2` and `GEMINI_API_KEY_3` variables. If an attempt fails, the same model is retried with the next configured key
+  before falling back to another model. The page reports each switch as it happens.
+  Rejected keys are not retried on subsequent models. Google counts quota per project, not per key, so a
   spare key only adds capacity if it was created in a different Google project.
 - **Limits:** requests from other websites are refused, input is validated, and each
   address is limited to 8 AI opinions per 10 minutes per server instance. That slows abuse;
@@ -167,7 +167,9 @@ before and the AI buttons stay disabled.
 
 1. Create a key at [Google AI Studio](https://aistudio.google.com/api-keys).
 2. In Vercel open the project, then *Settings > Environment Variables*, and add
-   `GEMINI_API_KEY` for the Production environment.
+   `GEMINI_API_KEY` for the Production environment. Add `GEMINI_API_KEY_2` and
+   `GEMINI_API_KEY_3` there as well for the second and third keys. Never put keys in
+   source code or share them in chat.
 3. Redeploy (merging to `main` does this). On the strategy page press **Test AI
    connection** to see which models the key can use.
 
