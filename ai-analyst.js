@@ -10,21 +10,44 @@ function payload(detail){
   return {homeTeam:detail.homeTeam||'',awayTeam:detail.awayTeam||'',leagueHome:x.leagueHome,leagueAway:x.leagueAway,
     home:{n:x.home.n,scored:x.home.scored,conceded:x.home.conceded},away:{n:x.away.n,scored:x.away.scored,conceded:x.away.conceded},odds:detail.odds};
 }
-async function call(url,options,fetcher){
+function serviceError(body,status){
+  const error=new Error(body.error||`The AI service failed (${status}).`);error.code=body.code;error.attempts=Array.isArray(body.attempts)?body.attempts:[];return error;
+}
+async function call(url,options,fetcher,onProgress){
   let response;
   try{response=await (fetcher||fetch)(url,options);}
   catch(err){throw new Error(err&&err.name==='TimeoutError'?'The AI took too long to answer. Try again.':'Could not reach the AI service. Check your connection.');}
+  const contentType=response.headers&&response.headers.get('content-type')||'';
+  if(response.ok&&contentType.includes('application/x-ndjson')&&response.body){
+    const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',result;
+    function receive(line){
+      if(!line.trim())return;
+      const event=JSON.parse(line);
+      if(event.type==='retry'&&onProgress)onProgress(event);
+      if(event.type==='result')result=event.data;
+      if(event.type==='error')throw serviceError(event.data||{},response.status);
+    }
+    try{
+      while(true){const {value,done}=await reader.read();buffer+=decoder.decode(value||new Uint8Array(),{stream:!done});
+        let newline;while((newline=buffer.indexOf('\n'))!==-1){receive(buffer.slice(0,newline));buffer=buffer.slice(newline+1);}
+        if(done)break;
+      }
+      if(buffer.trim())receive(buffer);
+    }catch(err){if(err.code||err.attempts)throw err;throw new Error('The AI service connection was interrupted. Please try again.');}
+    if(!result)throw new Error('The AI service connection ended before an answer was ready. Please try again.');
+    return result;
+  }
   const body=await response.json().catch(()=>null);
   if(!body)throw new Error(response.status===404?'The AI service is not available on this copy of the site. It needs the Vercel deployment.':`The AI service returned an unreadable answer (${response.status}).`);
-  if(!response.ok){const error=new Error(body.error||`The AI service failed (${response.status}).`);error.code=body.code;error.attempts=Array.isArray(body.attempts)?body.attempts:[];throw error;}
+  if(!response.ok)throw serviceError(body,response.status);
   return body;
 }
 function status(fetcher){return call(ENDPOINT,{headers:{Accept:'application/json'}},fetcher);}
 function check(fetcher){return call(ENDPOINT+'?check=1',{headers:{Accept:'application/json'}},fetcher);}
-function analyse(detail,fetcher){
-  const options={method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(payload(detail))};
+function analyse(detail,fetcher,onProgress){
+  const options={method:'POST',headers:{'Content-Type':'application/json',Accept:'application/x-ndjson, application/json'},body:JSON.stringify(payload(detail))};
   if(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)options.signal=AbortSignal.timeout(130000);
-  return call(ENDPOINT,options,fetcher);
+  return call(ENDPOINT,options,fetcher,onProgress);
 }
 function describeAttempts(attempts){return (attempts||[]).map(a=>`${a.model}${a.key?' (key '+a.key+')':''}: ${a.status&&a.status!==200?a.status+' ':''}${String(a.detail||'failed').replace(/[.\s]+$/,'')}`).join(' · ');}
 const list=items=>items.map(o=>o.outcome).join(', ');

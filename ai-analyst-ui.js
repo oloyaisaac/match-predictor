@@ -18,14 +18,14 @@
   $('aiAgreement').textContent=ai.agreement(c);$('aiValue').textContent=ai.valueSummary(c);
   fill($('aiPoints'),a.reasoning);fill($('aiRisks'),a.risks);fill($('aiChecks'),a.checks);
   const skipped=ai.describeAttempts(result.skipped);
-  $('aiMeta').textContent=`Opinion by Google Gemini (${result.model}), formed from the raw data and the model’s analysis on this page. The comparison lines are calculated by this page, not written by the AI.${skipped?' Models skipped first — '+skipped+'.':''}`;
+  $('aiMeta').textContent=`Opinion by Google Gemini (${result.model}), formed from the raw data and the model’s analysis on this page. The comparison lines are calculated by this page, not written by the AI.${skipped?' Earlier attempts — '+skipped+'.':''}`;
   out.hidden=false;
  }
  document.addEventListener('strategy:analysed',e=>{ticket++;detail=e.detail;clearOutput();if(!busy)msg.textContent=idle();refresh();});
  document.addEventListener('strategy:cleared',()=>{ticket++;detail=null;clearOutput();if(ready&&!busy)msg.textContent=idle();refresh();});
  run.addEventListener('click',async()=>{
   if(!detail||busy)return;const mine=++ticket;busy=true;refresh();clearOutput();msg.textContent='The AI is forming its own opinion… this can take a minute or two.';
-  try{const result=await ai.analyse(detail);if(mine!==ticket){msg.textContent=idle();return;}render(result);msg.textContent='The AI’s opinion is ready. It is one view to weigh against the model, not a replacement for it.';}
+  try{const result=await ai.analyse(detail,undefined,event=>{if(mine===ticket)msg.textContent=`Attempt with API key ${event.from} failed. Trying API key ${event.to} now…`;});if(mine!==ticket){msg.textContent=idle();return;}render(result);msg.textContent='The AI’s opinion is ready. It is one view to weigh against the model, not a replacement for it.';}
   catch(err){if(mine!==ticket){msg.textContent=idle();return;}const tried=ai.describeAttempts(err.attempts);msg.textContent=`The AI could not give an opinion: ${err.message}${tried?' Tried — '+tried+'.':''}`;if(err.code==='not_configured'){ready=false;}}
   finally{busy=false;refresh();}
  });
@@ -35,7 +35,7 @@
    const rows=c.models.map(m=>`${m.model}: ${m.available?'available':'not available'+(m.detail?' ('+m.detail+')':'')}`).join(' · ');
    const ks=Array.isArray(c.keys)?c.keys:[],bad=ks.filter(k=>!k.accepted).map(k=>'key '+k.key);
    const keyLine=ks.length>1?`${ks.length-bad.length} of ${ks.length} API keys accepted${bad.length?' (not accepted: '+bad.join(', ')+')':''}.`:(c.key_accepted?'API key accepted.':'API key was not accepted.');
-   msg.textContent=`${keyLine} ${rows}. Models are tried in this order${ks.length>1?'; a spare key is used when one runs out of quota':''}.${r.warning?' '+r.warning:''}`;}
+   msg.textContent=`${keyLine} ${rows}. Models are tried in this order${ks.length>1?'; the next key is tried if an attempt fails':''}.${r.warning?' '+r.warning:''}`;}
   catch(err){msg.textContent=`Connection test failed: ${err.message}`;}
   finally{busy=false;refresh();}
  });

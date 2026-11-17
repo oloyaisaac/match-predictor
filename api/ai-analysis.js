@@ -249,7 +249,7 @@ function modelChain(env) {
 }
 
 // Up to three keys. The first is the main one; the others are used when a key runs out of
-// quota or is rejected. Quota belongs to the Google project, so a spare key only adds
+// an attempt fails. Quota belongs to the Google project, so a spare key only adds
 // capacity when it comes from a different project.
 const KEY_NAMES = ['GEMINI_API_KEY', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3'];
 function readKeys(env) {
@@ -307,7 +307,7 @@ async function askModel(fetcher, key, model, facts, timeoutMs) {
   }
   const raw = await response.text().catch(() => '');
   if (!response.ok) {
-    const e = upstreamError(response.status, raw);
+    const e = upstreamError(response.status, raw.split(key).join('[redacted]'));
     return { ok: false, status: response.status, detail: e.message, keyRejected: e.keyRejected };
   }
   try {
@@ -321,24 +321,26 @@ async function askModel(fetcher, key, model, facts, timeoutMs) {
   }
 }
 
-async function analyse(facts, { keys, models, fetcher, now = Date.now }) {
+async function analyse(facts, { keys, models, fetcher, now = Date.now, onProgress = () => {} }) {
   const deadline = now() + TOTAL_BUDGET_MS, attempts = [], usable = keys.slice(), many = keys.length > 1;
   for (const model of models) {
     for (let i = 0; i < usable.length;) {
       const remaining = deadline - now();
       if (remaining < 4000) break;
       const k = usable[i];
-      const r = await askModel(fetcher, k.key, model, facts, Math.min(ATTEMPT_TIMEOUT_MS, remaining));
+      // Reserve time for the remaining keys, including after a slow timeout.
+      const r = await askModel(fetcher, k.key, model, facts, Math.min(ATTEMPT_TIMEOUT_MS, Math.floor(remaining / (usable.length - i))));
       if (r.ok) return { model, key: k.slot, analysis: r.analysis, usage: r.usage, attempts };
       attempts.push(many ? { model, key: k.slot, status: r.status, detail: r.detail } : { model, status: r.status, detail: r.detail });
       if (r.keyRejected) {
         // A rejected key is useless for every model: drop it and carry on with the others.
         usable.splice(i, 1);
         if (!usable.length) throw new HttpError(502, many ? 'Google rejected every API key. Check the GEMINI_API_KEY variables in the Vercel project settings.' : 'Google rejected the API key. Check GEMINI_API_KEY in the Vercel project settings.', { code: 'key_rejected', attempts });
-        continue;
+      } else {
+        i++;
       }
-      if (r.status === 429) { i++; continue; } // this key is out of quota: try the next key on the same model
-      break; // anything else is about the model or its answer, so another key will not help
+      // Emit only when there is enough time to actually start the next key.
+      if (i < usable.length && deadline - now() >= 4000) onProgress({ from: k.slot, to: usable[i].slot, model });
     }
   }
   const allQuota = attempts.length > 0 && attempts.every(a => a.status === 429);
@@ -390,7 +392,8 @@ async function checkModels(keys, models, fetcher, now) {
       try {
         const response = await fetcher(`${API}/models/${encodeURIComponent(model)}`, { headers: { 'x-goog-api-key': k.key }, signal: AbortSignal.timeout(10000) });
         if (response.ok) return { model, available: true, status: 200 };
-        const e = upstreamError(response.status, await response.text().catch(() => ''));
+        const raw = await response.text().catch(() => '');
+        const e = upstreamError(response.status, raw.split(k.key).join('[redacted]'));
         return { model, available: false, status: response.status, detail: e.message, keyRejected: e.keyRejected };
       } catch { return { model, available: false, status: 0, detail: 'Could not reach the Gemini API.' }; }
     }));
@@ -409,6 +412,8 @@ async function checkModels(keys, models, fetcher, now) {
 }
 
 async function handler(req, res) {
+  let streaming = false;
+  const sendEvent = event => res.write(JSON.stringify(event) + '\n');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const env = process.env, fetcher = globalThis.fetch, now = Date.now();
@@ -429,9 +434,24 @@ async function handler(req, res) {
     if (problem) throw new HttpError(503, KEY_HELP[problem], { code: 'not_configured' });
     const wait = rateLimited(req, now);
     if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many AI requests. Please wait a few minutes.', { code: 'rate_limited' }); }
-    const result = await analyse(facts, { keys, models, fetcher });
-    return res.status(200).json({ model: result.model, analysis: publicAnalysis(result.analysis, facts.match), comparison: compareViews(result.analysis, model), usage: result.usage, skipped: result.attempts });
+    // Opt-in streaming keeps the existing JSON API intact for other clients. Validation and
+    // rate-limit errors remain normal HTTP errors before any response is sent.
+    streaming = /application\/x-ndjson/i.test(req.headers?.accept || '') && typeof res.write === 'function';
+    if (streaming) {
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('X-Accel-Buffering', 'no');
+      sendEvent({ type: 'started' });
+    }
+    const result = await analyse(facts, { keys, models, fetcher, onProgress: event => { if (streaming) sendEvent({ type: 'retry', ...event }); } });
+    const body = { model: result.model, analysis: publicAnalysis(result.analysis, facts.match), comparison: compareViews(result.analysis, model), usage: result.usage, skipped: result.attempts };
+    if (streaming) { sendEvent({ type: 'result', data: body }); return res.end(); }
+    return res.status(200).json(body);
   } catch (err) {
+    if (streaming) {
+      const body = err instanceof HttpError ? { error: err.message, ...err.extra } : { error: 'The AI analysis failed unexpectedly.' };
+      sendEvent({ type: 'error', data: body });
+      return res.end();
+    }
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
     console.error('ai-analysis failed:', err?.message);
     return res.status(500).json({ error: 'The AI analysis failed unexpectedly.' });
