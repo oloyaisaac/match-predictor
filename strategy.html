@@ -29,4 +29,19 @@ $('form').addEventListener('submit',e=>{e.preventDefault();$('error').textConten
  flags.sort((a,b)=>b.edge-a.edge);$('shortlist').textContent=flags.length?'Possible value, ranked by model edge: '+flags.map(f=>f.name+' ('+(f.edge*100).toFixed(1)+' pp)').join(', ')+'.':'No opportunities pass the filters with the supplied odds.';$('output').hidden=false;
  document.dispatchEvent(new CustomEvent('strategy:analysed',{detail:{input:x,odds,homeTeam:$('homeName').value,awayTeam:$('awayName').value}}));
  }catch(err){$('error').textContent=err.message;}});
-</script></body></html>
+</script><nav class="experiment-menu" aria-label="Research menu">
+  <details>
+    <summary aria-label="Open research menu">☰</summary>
+    <a href="index.html">⚽ Football Match Predictor</a>
+    <a href="basketball.html">🏀 Basketball Predictor</a>
+    <a href="research.html">Previous backtesting lab →</a>
+  </details>
+</nav>
+<style>
+.experiment-menu{position:fixed;right:12px;top:10px;z-index:20}
+.experiment-menu details{margin:0;padding:0;background:#161b22;border:1px solid #2d3645;border-radius:8px;box-shadow:0 4px 16px #0008}
+.experiment-menu summary{padding:8px 14px;cursor:pointer;list-style:none;font-size:1.25rem}
+.experiment-menu summary::-webkit-details-marker{display:none}
+.experiment-menu a{display:block;padding:10px 14px;color:#58a6ff;max-width:240px;font-size:.85rem}
+</style>
+</body></html>

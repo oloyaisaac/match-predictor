@@ -9,4 +9,19 @@
 </main><script src="research.js"></script><script>
 const names=['Home win','Draw','Away win','Over 2.5','Under 2.5','BTTS yes','BTTS no'];
 document.getElementById('run').addEventListener('click',async()=>{const error=document.getElementById('error'),output=document.getElementById('output');error.textContent='';output.hidden=true;try{const files=[...document.getElementById('files').files];if(!files.length)throw Error('Choose at least one CSV file first.');const rows=[];for(const file of files)rows.push(...Research.parseCSV(await file.text()));const result=Research.backtest(rows);document.getElementById('summary').textContent=`${result.valid} valid matches; ${result.skipped} invalid or incomplete rows skipped; ${result.evaluated} evaluated after warm-up. Odds coverage can vary by market.`;const body=document.getElementById('results');body.replaceChildren();result.markets.forEach((m,i)=>{const tr=document.createElement('tr');const values=[names[i],m.n,m.n?(m.brier/m.n).toFixed(3):'—',m.marketN?(m.marketBrier/m.marketN).toFixed(3)+' ('+m.marketN+')':'—',m.bets,m.bets?m.profit.toFixed(2):'—',m.bets?(100*m.profit/m.bets).toFixed(1)+'%':'—'];for(const value of values){const td=document.createElement('td');td.textContent=value;tr.appendChild(td);}body.appendChild(tr)});output.hidden=false;}catch(e){error.textContent=e.message;}});
-</script></body></html>
+</script><nav class="experiment-menu" aria-label="Research menu">
+  <details>
+    <summary aria-label="Open research menu">☰</summary>
+    <a href="index.html">⚽ Football Match Predictor</a>
+    <a href="basketball.html">🏀 Basketball Predictor</a>
+    <a href="strategy.html">New experimental strategy →</a>
+  </details>
+</nav>
+<style>
+.experiment-menu{position:fixed;right:12px;top:10px;z-index:20}
+.experiment-menu details{margin:0;padding:0;background:#161b22;border:1px solid #2d3645;border-radius:8px;box-shadow:0 4px 16px #0008}
+.experiment-menu summary{padding:8px 14px;cursor:pointer;list-style:none;font-size:1.25rem}
+.experiment-menu summary::-webkit-details-marker{display:none}
+.experiment-menu a{display:block;padding:10px 14px;color:#58a6ff;max-width:240px;font-size:.85rem}
+</style>
+</body></html>
