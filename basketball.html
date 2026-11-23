@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Basketball Match Predictor</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --border:#2d3645;
+    --text:#e6edf3; --muted:#8b98a8; --green:#3fb950; --yellow:#d29922;
+    --blue:#58a6ff; --purple:#bc8cff; --orange:#f0883e;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.5;}
+  .wrap{max-width:1100px; margin:0 auto;}
+  h1{font-size:1.6rem; margin-bottom:4px; display:flex; align-items:center; gap:8px;}
+  .sub{color:var(--muted); margin-bottom:20px; font-size:.95rem;}
+  .grid{display:grid; grid-template-columns:1fr 1fr; gap:18px;}
+  @media(max-width:860px){.grid{grid-template-columns:1fr;}}
+  .card{background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px;}
+  .card h2{font-size:1.05rem; margin-bottom:14px; display:flex; align-items:center; gap:8px;}
+  .badge{font-size:.7rem; padding:2px 8px; border-radius:20px; font-weight:600;}
+  .badge.home{background:#1f3d2b; color:var(--green);}
+  .badge.away{background:#3d2b1f; color:var(--yellow);}
+  label{display:block; font-size:.8rem; color:var(--muted); margin:10px 0 3px;}
+  .hint{font-size:.7rem; color:var(--muted); opacity:.8;}
+  input[type=number], input[type=text], select{width:100%; background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 10px; font-size:.95rem;}
+  input:focus, select:focus{outline:none; border-color:var(--blue);}
+  .row{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+  .note{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 14px; font-size:.82rem; color:var(--muted); margin-bottom:18px;}
+  .note b{color:var(--orange);}
+  .preset-banner{background:#1a2333; border:1px solid #283955; border-radius:10px; padding:12px 16px; margin-bottom:18px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;}
+  .results{margin-top:18px;}
+  .prob-bars{display:flex; height:46px; border-radius:10px; overflow:hidden; margin:14px 0 6px; font-weight:700; font-size:.95rem;}
+  .prob-bars div{display:flex; align-items:center; justify-content:center; min-width:40px; transition:width .4s;}
+  .pb-home{background:#1f6f3f;}
+  .pb-away{background:#8a5a1f;}
+  .prob-labels{display:flex; justify-content:space-between; color:var(--muted); font-size:.8rem; margin-bottom:12px;}
+  .stat-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:14px;}
+  @media(max-width:760px){.stat-grid{grid-template-columns:repeat(2,1fr);}}
+  .stat{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 12px; text-align:center;}
+  .stat .v{font-size:1.25rem; font-weight:700;}
+  .stat .l{font-size:.72rem; color:var(--muted); margin-top:2px;}
+  .stat .odds{font-size:.72rem; color:var(--purple); margin-top:2px;}
+  .score-box{display:flex; gap:12px; margin-top:12px;}
+  .score-card{flex:1; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center;}
+  .score-card .v{font-size:2rem; font-weight:700; color:var(--blue);}
+  .score-card .l{font-size:.78rem; color:var(--muted); margin-top:4px;}
+  details{margin-top:20px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px;}
+  summary{cursor:pointer; font-weight:600; font-size:.95rem;}
+  details p, details li{font-size:.88rem; color:var(--muted); margin-top:8px;}
+  details b{color:var(--text);}
+  details ul{margin-left:20px;}
+  .footer-note{margin-top:24px; font-size:.78rem; color:var(--muted); text-align:center;}
+  .btn-group{display:flex; gap:10px; margin-top:14px; flex-wrap:wrap;}
+  button.action-btn{background:var(--panel2); color:var(--blue); border:1px solid var(--border); border-radius:8px; padding:8px 16px; cursor:pointer; font-size:.85rem; transition:border-color .2s;}
+  button.action-btn:hover{border-color:var(--blue);}
+  .settings-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:8px;}
+  @media(max-width:700px){.settings-grid{grid-template-columns:repeat(2,1fr);}}
+  .adj-card{margin-top:18px;}
+  .error{margin-top:18px; color:#ffb4a9; background:#382020; border:1px solid #b85c50; border-radius:10px; padding:12px;}
+  [hidden]{display:none !important;}
+  table.adj{border-collapse:collapse; width:100%; margin-top:8px; font-size:.8rem;}
+  table.adj th, table.adj td{border:1px solid var(--border); padding:7px 9px; text-align:center;}
+  table.adj th{background:var(--panel2); color:var(--muted); font-weight:600;}
+  table.adj td.name, table.adj th.name{text-align:left;}
+  table.adj .raw{color:var(--muted);}
+  table.adj .arrow{color:var(--muted); padding:0 4px;}
+  .source-card{background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px; margin-top:20px;}
+  .source-card h3{font-size:.95rem; margin-bottom:8px; color:var(--orange);}
+  .source-card ol{margin-left:20px; font-size:.84rem; color:var(--muted);}
+  .source-card li{margin-top:6px;}
+
+  /* Top nav hamburger menu */
+  .experiment-menu{position:fixed;right:12px;top:10px;z-index:20}
+  .experiment-menu details{margin:0;padding:0;background:#161b22;border:1px solid #2d3645;border-radius:8px;box-shadow:0 4px 16px #0008}
+  .experiment-menu summary{padding:8px 14px;cursor:pointer;list-style:none;font-size:1.25rem}
+  .experiment-menu summary::-webkit-details-marker{display:none}
+  .experiment-menu a{display:block;padding:10px 14px;color:#58a6ff;max-width:240px;font-size:.85rem;text-decoration:none}
+  .experiment-menu a:hover{text-decoration:underline}
+  .experiment-menu a.current{color:#e6edf3;font-weight:bold;background:#1f2937}
+</style>
+</head>
+<body>
+
+<nav class="experiment-menu" aria-label="Navigation menu">
+  <details>
+    <summary aria-label="Open menu">☰</summary>
+    <a href="index.html">⚽ Football Match Predictor</a>
+    <a href="basketball.html" class="current">🏀 Basketball Predictor</a>
+    <a href="strategy.html">New experimental strategy →</a>
+    <a href="research.html">Previous backtesting lab →</a>
+  </details>
+</nav>
+
+<div class="wrap">
+  <h1>🏀 Basketball Match Predictor</h1>
+  <p class="sub">Option A: 6 essential team metrics per side · Opponent-adjusted &amp; Bayesian-shrunk expected score, win probability, spread &amp; over/under totals.</p>
+
+  <div class="preset-banner">
+    <div>
+      <span style="font-weight:600;font-size:.9rem;">Select Competition Standard:</span>
+      <span class="hint" style="margin-left:8px;">Sets default baseline scoring, pace &amp; home court boost</span>
+    </div>
+    <div style="min-width:200px;">
+      <select id="preset_select" onchange="applyPreset(this.value)">
+        <option value="nba" selected>NBA (48 min · ~114 pts)</option>
+        <option value="euroleague">EuroLeague / FIBA (40 min · ~82 pts)</option>
+        <option value="ncaa">NCAA Men's College (40 min · ~74 pts)</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="note">
+    🏟️ <b>Home court advantage is automatic.</b> In basketball, the home team gets an empirical scoring edge (+2.8 pts for NBA, +3.2 pts for EuroLeague). The team on the left is the <b>HOME</b> team.
+  </div>
+
+  <div class="grid">
+    <!-- HOME TEAM -->
+    <div class="card">
+      <h2><span class="badge home">HOME</span> <input type="text" id="h_name" value="Charlotte Hornets" style="width:auto;flex:1;"></h2>
+      <div class="row">
+        <div>
+          <label>Points Scored (PPG) <span class="hint">(Sofascore / Team stats)</span></label>
+          <input type="number" id="h_pts" step="0.1" value="108.5">
+        </div>
+        <div>
+          <label>Points Allowed (Defensive PPG) <span class="hint">(Standings / Sofascore)</span></label>
+          <input type="number" id="h_pts_allowed" step="0.1" value="114.2">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Rebounds per match <span class="hint">(Total REB)</span></label>
+          <input type="number" id="h_reb" step="0.1" value="43.5">
+        </div>
+        <div>
+          <label>Assists per match <span class="hint">(AST)</span></label>
+          <input type="number" id="h_ast" step="0.1" value="23.8">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Field Goal % <span class="hint">(FG% e.g. 45.2)</span></label>
+          <input type="number" id="h_fg" step="0.1" value="45.1">
+        </div>
+        <div>
+          <label>Turnovers per match <span class="hint">(TO)</span></label>
+          <input type="number" id="h_tov" step="0.1" value="15.2">
+        </div>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <div>
+          <label>Recent games sampled (n) <span class="hint">(rolling window)</span></label>
+          <input type="number" id="h_n" step="1" min="1" max="82" value="15">
+        </div>
+      </div>
+    </div>
+
+    <!-- AWAY TEAM -->
+    <div class="card">
+      <h2><span class="badge away">AWAY</span> <input type="text" id="a_name" value="Memphis Grizzlies" style="width:auto;flex:1;"></h2>
+      <div class="row">
+        <div>
+          <label>Points Scored (PPG) <span class="hint">(Sofascore / Team stats)</span></label>
+          <input type="number" id="a_pts" step="0.1" value="118.2">
+        </div>
+        <div>
+          <label>Points Allowed (Defensive PPG) <span class="hint">(Standings / Sofascore)</span></label>
+          <input type="number" id="a_pts_allowed" step="0.1" value="111.0">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Rebounds per match <span class="hint">(Total REB)</span></label>
+          <input type="number" id="a_reb" step="0.1" value="47.6">
+        </div>
+        <div>
+          <label>Assists per match <span class="hint">(AST)</span></label>
+          <input type="number" id="a_ast" step="0.1" value="28.4">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label>Field Goal % <span class="hint">(FG% e.g. 48.0)</span></label>
+          <input type="number" id="a_fg" step="0.1" value="48.2">
+        </div>
+        <div>
+          <label>Turnovers per match <span class="hint">(TO)</span></label>
+          <input type="number" id="a_tov" step="0.1" value="13.8">
+        </div>
+      </div>
+      <div class="row" style="margin-top:6px;">
+        <div>
+          <label>Recent games sampled (n) <span class="hint">(rolling window)</span></label>
+          <input type="number" id="a_n" step="1" min="1" max="82" value="17">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="btn-group">
+    <button class="action-btn" onclick="resetDefaults()">↺ Reset example (Hornets vs Grizzlies)</button>
+  </div>
+
+  <!-- LEAGUE BASELINES -->
+  <details>
+    <summary>⚙️ League averages &amp; prior weight <span class="hint">(advanced — editable league benchmarks)</span></summary>
+    <p>Raw averages from 5–15 games fluctuate due to strength of schedule. Inputs are shrunk toward these benchmarks using: <b>shrunk = (n × raw + k × average) ÷ (n + k)</b>.</p>
+    <div class="settings-grid">
+      <div><label>League avg PPG</label><input type="number" id="lg_pts" step="0.1" value="114.0"></div>
+      <div><label>League avg Rebounds</label><input type="number" id="lg_reb" step="0.1" value="44.0"></div>
+      <div><label>League avg Assists</label><input type="number" id="lg_ast" step="0.1" value="26.0"></div>
+      <div><label>League avg Field Goal %</label><input type="number" id="lg_fg" step="0.1" value="47.0"></div>
+      <div><label>League avg Turnovers</label><input type="number" id="lg_tov" step="0.1" value="14.0"></div>
+      <div><label>Home Court Boost (pts)</label><input type="number" id="lg_hca" step="0.1" value="2.8"></div>
+    </div>
+  </details>
+
+  <div id="validation_error" class="error" role="alert" hidden></div>
+
+  <!-- RESULTS -->
+  <div class="card results">
+    <h2>📊 Match Prediction &amp; Expected Scores</h2>
+    <div class="score-box">
+      <div class="score-card">
+        <div class="v" id="res_score_h">–</div>
+        <div class="l" id="res_lbl_h">Home Expected Score</div>
+      </div>
+      <div class="score-card">
+        <div class="v" id="res_score_a">–</div>
+        <div class="l" id="res_lbl_a">Away Expected Score</div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:18px;font-size:.9rem;color:var(--muted)">Moneyline Win Probability</h3>
+    <div class="prob-bars">
+      <div class="pb-home" id="bar_h">–</div>
+      <div class="pb-away" id="bar_a">–</div>
+    </div>
+    <div class="prob-labels">
+      <span id="lbl_h">Home win</span><span id="lbl_a">Away win</span>
+    </div>
+
+    <div class="stat-grid">
+      <div class="stat">
+        <div class="v" id="st_prob_h">–</div>
+        <div class="l" id="st_lbl_h">Home Win %</div>
+        <div class="odds" id="od_h"></div>
+      </div>
+      <div class="stat">
+        <div class="v" id="st_prob_a">–</div>
+        <div class="l" id="st_lbl_a">Away Win %</div>
+        <div class="odds" id="od_a"></div>
+      </div>
+      <div class="stat">
+        <div class="v" id="st_spread">–</div>
+        <div class="l">Projected Spread (Margin)</div>
+        <div class="odds" id="st_spread_desc"></div>
+      </div>
+      <div class="stat">
+        <div class="v" id="st_total">–</div>
+        <div class="l">Projected Total Points</div>
+        <div class="odds">Combined score</div>
+      </div>
+    </div>
+
+    <!-- SPREAD & TOTALS PROBABILITY CALCULATOR -->
+    <h3 style="margin-top:22px;font-size:.95rem;">🎯 Market Lines (Spread &amp; Totals Edge)</h3>
+    <div class="row" style="margin-top:10px;">
+      <div>
+        <label>Home Point Spread Line <span class="hint">(e.g. enter -4.5 or +3.5)</span></label>
+        <input type="number" id="inp_spread_line" step="0.5" value="-4.5" oninput="calc()">
+        <div style="margin-top:6px;font-size:.85rem;" id="out_spread_cover"></div>
+      </div>
+      <div>
+        <label>Over/Under Total Line <span class="hint">(e.g. enter 226.5)</span></label>
+        <input type="number" id="inp_total_line" step="0.5" value="225.5" oninput="calc()">
+        <div style="margin-top:6px;font-size:.85rem;" id="out_total_cover"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADJUSTMENT DETAILS -->
+  <div class="card adj-card">
+    <h2>🧮 Bayesian Shrinkage Transparency</h2>
+    <p class="hint" style="margin-top:0;">Each raw input is shrunk toward the league benchmark (prior weight k = 8) to reduce small-sample noise, then adjusted against opponent defensive efficiency, rebound differential, and turnover control.</p>
+    <div style="overflow-x:auto;">
+      <table class="adj">
+        <thead>
+          <tr><th class="name">Metric</th><th>Home: Raw → Shrunk</th><th>Away: Raw → Shrunk</th></tr>
+        </thead>
+        <tbody id="adj_body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- FREE DATA GUIDE -->
+  <div class="source-card">
+    <h3>📍 Where to Get This Data 100% Free (No Subscriptions Required)</h3>
+    <ol>
+      <li>
+        <b>Sofascore (Free Web &amp; App):</b>
+        Click on any upcoming match:
+        <ul style="margin-left:18px;margin-top:4px;">
+          <li><b>Standings Tab:</b> Shows each team's Record (W-L), Points For (PPG), and Points Against / Allowed (Defensive PPG) for free.</li>
+          <li><b>Lineups Tab:</b> Shows key player averages for points, rebounds, assists, and field goals.</li>
+          <li><b>Head-to-Head (H2H) / Games Tab:</b> Shows recent match scores and trends without logging in.</li>
+        </ul>
+      </li>
+      <li>
+        <b>Basketball-Reference.com (100% Free Public Archive):</b>
+        The gold standard for basketball analytics. Search any team to see their exact per-game stats (PTS, REB, AST, TOV, FG%, Opponent PTS) for free.
+      </li>
+      <li>
+        <b>NBA.com / EuroLeague.net Official Stats (100% Free):</b>
+        Both leagues offer official free public team stats tables with pace, offensive rating, and defensive rating.
+      </li>
+    </ol>
+  </div>
+
+  <details>
+    <summary>📖 How the Basketball Math Model Works</summary>
+    <p>Unlike football (where scores are low: 0–3 goals modeled by Poisson distributions), basketball matches generate 160 to 240 combined points over 95–105 possessions.</p>
+    <ul>
+      <li><b>Bayesian Shrinkage:</b> High-scoring streaks against weak teams are regulated by pulling team averages toward league baselines ($k=8$).</li>
+      <li><b>Offensive vs Defensive Efficiency:</b> A team's scoring capability is factored against the opponent's defensive resistance ($\text{Opponent Points Allowed} / \text{League Avg}$).</li>
+      <li><b>Possession Factors:</b> Rebounds (+0.25 pt per net rebound) and Turnovers (+0.40 pt per turnover forced) represent second-chance and transition scoring opportunities.</li>
+      <li><b>Normal Cumulative Distribution:</b> Win margins in basketball follow a Gaussian normal distribution ($\sigma \approx 11.5$ for NBA). The probability of winning by more than the spread is calculated with Gaussian error functions.</li>
+    </ul>
+  </details>
+
+  <p class="footer-note">Educational prediction tool for basketball. Probabilities are mathematical estimates. Bet responsibly.</p>
+</div>
+
+<script src="basketball.js"></script>
+<script>
+const PRESETS = {
+  nba: { pts: 114.0, reb: 44.0, ast: 26.0, fg: 47.0, tov: 14.0, hca: 2.8 },
+  euroleague: { pts: 82.0, reb: 34.0, ast: 18.5, fg: 46.0, tov: 12.5, hca: 3.2 },
+  ncaa: { pts: 74.0, reb: 35.5, ast: 14.0, fg: 44.5, tov: 12.0, hca: 3.5 }
+};
+
+function applyPreset(leagueKey) {
+  const p = PRESETS[leagueKey];
+  if(!p) return;
+  document.getElementById('lg_pts').value = p.pts;
+  document.getElementById('lg_reb').value = p.reb;
+  document.getElementById('lg_ast').value = p.ast;
+  document.getElementById('lg_fg').value = p.fg;
+  document.getElementById('lg_tov').value = p.tov;
+  document.getElementById('lg_hca').value = p.hca;
+  calc();
+}
+
+const defaultVals = {
+  h_name:"Charlotte Hornets", h_pts:108.5, h_pts_allowed:114.2, h_reb:43.5, h_ast:23.8, h_fg:45.1, h_tov:15.2, h_n:15,
+  a_name:"Memphis Grizzlies", a_pts:118.2, a_pts_allowed:111.0, a_reb:47.6, a_ast:28.4, a_fg:48.2, a_tov:13.8, a_n:17,
+  lg_pts:114.0, lg_reb:44.0, lg_ast:26.0, lg_fg:47.0, lg_tov:14.0, lg_hca:2.8,
+  inp_spread_line:-4.5, inp_total_line:225.5
+};
+
+function resetDefaults(){
+  for(const k in defaultVals){
+    const el = document.getElementById(k);
+    if(el) el.value = defaultVals[k];
+  }
+  document.getElementById('preset_select').value = 'nba';
+  calc();
+}
+
+function g(id){ return Number(document.getElementById(id).value); }
+function pct(x){ return (x * 100).toFixed(1) + "%"; }
+function escapeHTML(s){
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+}
+
+function validateInputs(){
+  const fields = [
+    ['h_pts', 50, 160], ['h_pts_allowed', 50, 160], ['h_reb', 15, 75], ['h_ast', 5, 50], ['h_fg', 25, 70], ['h_tov', 2, 35], ['h_n', 1, 82],
+    ['a_pts', 50, 160], ['a_pts_allowed', 50, 160], ['a_reb', 15, 75], ['a_ast', 5, 50], ['a_fg', 25, 70], ['a_tov', 2, 35], ['a_n', 1, 82],
+    ['lg_pts', 50, 150], ['lg_reb', 15, 70], ['lg_ast', 5, 45], ['lg_fg', 25, 65], ['lg_tov', 2, 30], ['lg_hca', -10, 15]
+  ];
+  for(const [id, min, max] of fields){
+    const el = document.getElementById(id);
+    const val = Number(el.value);
+    if(el.value.trim() === '' || !Number.isFinite(val) || val < min || val > max){
+      return `${id.replace(/_/g, ' ')} must be between ${min} and ${max}.`;
+    }
+  }
+  return '';
+}
+
+function calc(){
+  const error = validateInputs();
+  const errorBox = document.getElementById("validation_error");
+  errorBox.textContent = error;
+  errorBox.hidden = !error;
+  document.querySelector('.adj-card').hidden = !!error;
+  document.querySelector('.results').hidden = !!error;
+  if(error) return;
+
+  const hName = document.getElementById("h_name").value || "Home";
+  const aName = document.getElementById("a_name").value || "Away";
+
+  const input = {
+    home: {
+      pts: g("h_pts"), ptsAllowed: g("h_pts_allowed"), reb: g("h_reb"),
+      ast: g("h_ast"), fgPct: g("h_fg"), tov: g("h_tov"), n: g("h_n")
+    },
+    away: {
+      pts: g("a_pts"), ptsAllowed: g("a_pts_allowed"), reb: g("a_reb"),
+      ast: g("a_ast"), fgPct: g("a_fg"), tov: g("a_tov"), n: g("a_n")
+    },
+    league: {
+      pts: g("lg_pts"), reb: g("lg_reb"), ast: g("lg_ast"),
+      fgPct: g("lg_fg"), tov: g("lg_tov")
+    },
+    homeAdvantage: g("lg_hca")
+  };
+
+  const res = BasketballPredictor.calculate(input);
+
+  // Scores
+  document.getElementById("res_score_h").textContent = res.expScoreHome.toFixed(1);
+  document.getElementById("res_score_a").textContent = res.expScoreAway.toFixed(1);
+  document.getElementById("res_lbl_h").textContent = `${hName} (Home)`;
+  document.getElementById("res_lbl_a").textContent = `${aName} (Away)`;
+
+  // Win probability bars
+  const pHome = res.homeWinProb;
+  const pAway = res.awayWinProb;
+  document.getElementById("bar_h").style.width = (pHome * 100) + "%";
+  document.getElementById("bar_away" in document ? "bar_away" : "bar_a").style.width = (pAway * 100) + "%";
+  document.getElementById("bar_h").textContent = pct(pHome);
+  document.getElementById("bar_a").textContent = pct(pAway);
+
+  document.getElementById("lbl_h").textContent = `${hName} Win (${pct(pHome)})`;
+  document.getElementById("lbl_a").textContent = `${aName} Win (${pct(pAway)})`;
+
+  // Stat Grid
+  document.getElementById("st_prob_h").textContent = pct(pHome);
+  document.getElementById("st_lbl_h").textContent = `${hName} Win %`;
+  document.getElementById("od_h").textContent = pHome > 0.01 ? `fair odds ${(1/pHome).toFixed(2)}` : "";
+
+  document.getElementById("st_prob_a").textContent = pct(pAway);
+  document.getElementById("st_lbl_a").textContent = `${aName} Win %`;
+  document.getElementById("od_a").textContent = pAway > 0.01 ? `fair odds ${(1/pAway).toFixed(2)}` : "";
+
+  const marginSign = res.spread >= 0 ? `+${res.spread.toFixed(1)}` : res.spread.toFixed(1);
+  document.getElementById("st_spread").textContent = marginSign;
+  document.getElementById("st_spread_desc").textContent = res.spread >= 0 ? `${hName} by ${res.spread.toFixed(1)}` : `${aName} by ${Math.abs(res.spread).toFixed(1)}`;
+
+  document.getElementById("st_total").textContent = res.total.toFixed(1);
+
+  // Spread & Total cover analysis
+  const spreadLine = Number(document.getElementById("inp_spread_line").value);
+  if(Number.isFinite(spreadLine)) {
+    // If user enters line -4.5 for Home, Home needs to win by > 4.5
+    // spreadLine: if line is -4.5, homeCoverProb = res.probCoverHomeSpread(-spreadLine)
+    const reqWinMargin = -spreadLine; 
+    const pCover = res.probCoverHomeSpread(reqWinMargin);
+    const lineSign = spreadLine >= 0 ? `+${spreadLine}` : spreadLine;
+    document.getElementById("out_spread_cover").innerHTML = `
+      <b>${escapeHTML(hName)} ${lineSign}</b> cover probability: <b>${pct(pCover)}</b> (Fair odds: ${(1/pCover).toFixed(2)})<br>
+      <span class="hint">${escapeHTML(aName)} ${spreadLine <= 0 ? '+' + Math.abs(spreadLine) : -spreadLine}: ${pct(1 - pCover)}</span>
+    `;
+  }
+
+  const totalLine = Number(document.getElementById("inp_total_line").value);
+  if(Number.isFinite(totalLine)) {
+    const pOver = res.probOverTotal(totalLine);
+    const pUnder = 1 - pOver;
+    document.getElementById("out_total_cover").innerHTML = `
+      <b>Over ${totalLine}</b>: <b>${pct(pOver)}</b> (Fair odds: ${(1/pOver).toFixed(2)})<br>
+      <b>Under ${totalLine}</b>: <b>${pct(pUnder)}</b> (Fair odds: ${(1/pUnder).toFixed(2)})
+    `;
+  }
+
+  // Shrinkage Transparency Table
+  const rows = [
+    ["Points Scored (PPG)", input.home.pts, res.shrunk.home.pts, input.away.pts, res.shrunk.away.pts, 1],
+    ["Points Allowed", input.home.ptsAllowed, res.shrunk.home.ptsAllowed, input.away.ptsAllowed, res.shrunk.away.ptsAllowed, 1],
+    ["Rebounds", input.home.reb, res.shrunk.home.reb, input.away.reb, res.shrunk.away.reb, 1],
+    ["Assists", input.home.ast, res.shrunk.home.ast, input.away.ast, res.shrunk.away.ast, 1],
+    ["Field Goal %", input.home.fgPct, res.shrunk.home.fgPct, input.away.fgPct, res.shrunk.away.fgPct, 1],
+    ["Turnovers", input.home.tov, res.shrunk.home.tov, input.away.tov, res.shrunk.away.tov, 1]
+  ];
+  document.getElementById("adj_body").innerHTML = rows.map(r =>
+    `<tr><td class="name">${r[0]}</td>` +
+    `<td><span class="raw">${r[1].toFixed(r[5])}</span><span class="arrow">→</span><b>${r[2].toFixed(r[5])}</b></td>` +
+    `<td><span class="raw">${r[3].toFixed(r[5])}</span><span class="arrow">→</span><b>${r[4].toFixed(r[5])}</b></td></tr>`
+  ).join("");
+}
+
+document.querySelectorAll("input").forEach(el => el.addEventListener("input", calc));
+calc();
+</script>
+</body>
+</html>
