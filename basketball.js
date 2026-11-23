@@ -11,107 +11,126 @@ function normCdf(x, mean, std) {
   return 0.5 * (1 + sign * erf);
 }
 
-// Bayesian shrinkage helper: pulls sample toward league average
-function shrink(raw, avg, n, k) {
+// Bayesian shrinkage helper: pulls sample toward league baseline
+function shrink(raw, avg, n = 15, k = 8) {
   return (n * raw + k * avg) / (n + k);
 }
 
-// Calculate team ratings and possessions
-function calculate(input) {
-  const {
-    home, away, league,
-    homeAdvantage = 2.8, // standard NBA home court advantage in points
-    k = 8,
-    marginStd = 11.5,    // standard deviation of NBA point margin
-    totalStd = 16.0      // standard deviation of NBA total points
-  } = input;
+// In NBA/basketball, top 5 leaders in each category account for a characteristic percentage of team totals:
+// - Top 5 scorers ≈ 65% - 70% of total team points (bench accounts for remaining 30-35%)
+// - Top rebounders ≈ 60% of total team rebounds
+// - Top assist leaders ≈ 75% of total team assists
+// - Top 3-pt shooters ≈ 65% of team 3-pointers
+const EXPANSION_FACTORS = {
+  nba: {
+    ptsMultiplier: 1.45,   // top scorers to full team projected scoring
+    rebMultiplier: 1.65,   // top rebounders to full team rebounds
+    astMultiplier: 1.35,   // top playmakers to full team assists
+    benchPtsShare: 32.0,   // estimated baseline bench contribution
+    leaguePts: 114.0,
+    leagueReb: 44.0,
+    leagueAst: 26.0,
+    homeAdvantage: 2.8,
+    marginStd: 11.5,
+    totalStd: 16.0
+  },
+  euroleague: {
+    ptsMultiplier: 1.42,
+    rebMultiplier: 1.60,
+    astMultiplier: 1.30,
+    benchPtsShare: 24.0,
+    leaguePts: 82.0,
+    leagueReb: 34.0,
+    leagueAst: 18.5,
+    homeAdvantage: 3.2,
+    marginStd: 10.0,
+    totalStd: 13.5
+  }
+};
 
-  const nH = home.n;
-  const nA = away.n;
+/**
+ * Calculate team projection directly from the Sofascore Lineups "Top Players" tab
+ * @param {Object} input 
+ *   home: { topPtsSum, topRebSum, topAstSum, topFgmSum, top3pmSum, topStlSum, topBlkSum, topTovSum }
+ *   away: { topPtsSum, topRebSum, topAstSum, topFgmSum, top3pmSum, topStlSum, topBlkSum, topTovSum }
+ *   league: 'nba' | 'euroleague' | custom object
+ */
+function calculateFromLineupLeaders(input) {
+  const cfg = typeof input.league === 'string' && EXPANSION_FACTORS[input.league]
+    ? EXPANSION_FACTORS[input.league]
+    : Object.assign({}, EXPANSION_FACTORS.nba, input.league || {});
 
-  // Bayesian shrinkage for both teams
-  const sH = {
-    pts: shrink(home.pts, league.pts, nH, k),
-    ptsAllowed: shrink(home.ptsAllowed, league.pts, nH, k),
-    reb: shrink(home.reb, league.reb, nH, k),
-    ast: shrink(home.ast, league.ast, nH, k),
-    fgPct: shrink(home.fgPct, league.fgPct, nH, k),
-    tov: shrink(home.tov, league.tov, nH, k)
-  };
+  const home = input.home;
+  const away = input.away;
 
-  const sA = {
-    pts: shrink(away.pts, league.pts, nA, k),
-    ptsAllowed: shrink(away.ptsAllowed, league.pts, nA, k),
-    reb: shrink(away.reb, league.reb, nA, k),
-    ast: shrink(away.ast, league.ast, nA, k),
-    fgPct: shrink(away.fgPct, league.fgPct, nA, k),
-    tov: shrink(away.tov, league.tov, nA, k)
-  };
+  // 1. Raw leader offensive output
+  const rawHomeOffense = home.topPtsSum * 0.70 + (home.topFgmSum * 2.0) * 0.20 + (home.top3pmSum * 3.0) * 0.10;
+  const rawAwayOffense = away.topPtsSum * 0.70 + (away.topFgmSum * 2.0) * 0.20 + (away.top3pmSum * 3.0) * 0.10;
 
-  // Efficiency factors relative to league average
-  // Offense power = (Points / LgPoints) * 0.7 + (FG% / LgFG%) * 0.2 + (AST / LgAST) * 0.1
-  const offH = (sH.pts / league.pts) * 0.70 + (sH.fgPct / league.fgPct) * 0.20 + (sH.ast / league.ast) * 0.10;
-  const offA = (sA.pts / league.pts) * 0.70 + (sA.fgPct / league.fgPct) * 0.20 + (sA.ast / league.ast) * 0.10;
+  // Expected top-5 leader total points baseline (top 5 average ~75-80 pts in NBA)
+  const baselineTopPts = cfg.leaguePts / cfg.ptsMultiplier;
 
-  // Defensive index: 1.0 is league average. Greater than 1.0 means tougher defense (restricts scoring)
-  // Def index based on points allowed (lower is better defense) and turnovers forced / rebounds
-  const defFactorH = league.pts / Math.max(sH.ptsAllowed, 50);
-  const defFactorA = league.pts / Math.max(sA.ptsAllowed, 50);
+  // Bayesian shrinkage on leader offensive and defensive production
+  const shrunkHomeOff = shrink(rawHomeOffense, baselineTopPts, 15, 6);
+  const shrunkAwayOff = shrink(rawAwayOffense, baselineTopPts, 15, 6);
 
-  // Rebound & turnover differential adjustments
-  const rebAdvH = (sH.reb - sA.reb) * 0.25; // each +1 net rebound is ~0.25 to 0.3 pts
-  const tovAdvH = (sA.tov - sH.tov) * 0.40; // fewer turnovers gives extra possessions
+  // 2. Defensive Disruptions (Steals, Blocks, Rebounds, Opponent Turnovers)
+  // Steals & Blocks disrupt the opponent's shooting efficiency
+  const homeDefPower = (home.topStlSum * 1.5) + (home.topBlkSum * 1.2) + (home.topRebSum * 0.4);
+  const awayDefPower = (away.topStlSum * 1.5) + (away.topBlkSum * 1.2) + (away.topRebSum * 0.4);
+  const avgDefPower = (4.0 * 1.5) + (3.0 * 1.2) + (26.0 * 0.4); // ~20.0 baseline
 
-  // Baseline expected points (Pythagorean / Efficiency interaction)
-  let expPtsH = league.pts * offH / defFactorA + (rebAdvH + tovAdvH) / 2 + homeAdvantage / 2;
-  let expPtsA = league.pts * offA / defFactorH - (rebAdvH + tovAdvH) / 2 - homeAdvantage / 2;
+  // Defensive adjustment factor (1.0 = avg, >1.0 reduces opponent scoring)
+  const homeDefFactor = Math.max(0.85, Math.min(1.15, 1.0 + (homeDefPower - avgDefPower) / 100));
+  const awayDefFactor = Math.max(0.85, Math.min(1.15, 1.0 + (awayDefPower - avgDefPower) / 100));
 
-  // Prevent unrealistic extremes
-  expPtsH = Math.max(40, Math.min(200, expPtsH));
-  expPtsA = Math.max(40, Math.min(200, expPtsA));
+  // 3. Playmaking / Assist & Turnover Flow
+  const homeAstFlow = (home.topAstSum - (home.topTovSum || 0) * 0.6);
+  const awayAstFlow = (away.topAstSum - (away.topTovSum || 0) * 0.6);
+  const flowDiff = (homeAstFlow - awayAstFlow) * 0.35; // net points impact
 
-  const spread = expPtsH - expPtsA; // positive means Home is favored
+  // 4. Project Full Team Points
+  let expPtsH = (shrunkHomeOff * cfg.ptsMultiplier) / awayDefFactor + flowDiff / 2 + (cfg.homeAdvantage / 2);
+  let expPtsA = (shrunkAwayOff * cfg.ptsMultiplier) / homeDefFactor - flowDiff / 2 - (cfg.homeAdvantage / 2);
+
+  // Bounds sanity
+  expPtsH = Math.max(50, Math.min(180, expPtsH));
+  expPtsA = Math.max(50, Math.min(180, expPtsA));
+
+  const spread = expPtsH - expPtsA; // positive means home favored
   const total = expPtsH + expPtsA;
 
-  // Win probability (Normal distribution of score differential, home - away)
-  // P(Home win) = P(diff > 0) = 1 - CDF(0)
-  const homeWinProb = 1 - normCdf(0, spread, marginStd);
+  // Win probability using Normal CDF
+  const homeWinProb = 1 - normCdf(0, spread, cfg.marginStd);
   const awayWinProb = 1 - homeWinProb;
 
-  // Function to calculate spread cover probability:
-  // e.g. Home -4.5 means Home wins by > 4.5 points
   function probCoverHomeSpread(line) {
-    return 1 - normCdf(line, spread, marginStd);
+    return 1 - normCdf(line, spread, cfg.marginStd);
   }
 
-  // Function to calculate Total Over probability
   function probOverTotal(line) {
-    return 1 - normCdf(line, total, totalStd);
+    return 1 - normCdf(line, total, cfg.totalStd);
   }
 
   return {
-    shrunk: { home: sH, away: sA },
     expScoreHome: expPtsH,
     expScoreAway: expPtsA,
     spread,
     total,
     homeWinProb,
     awayWinProb,
+    homeDefFactor,
+    awayDefFactor,
     probCoverHomeSpread,
     probOverTotal
   };
 }
 
-// Convert probability to fair decimal odds
-function fairOdds(prob) {
-  return prob > 0.001 ? 1 / prob : null;
-}
-
 const BasketballPredictor = {
   normCdf,
   shrink,
-  calculate,
-  fairOdds
+  EXPANSION_FACTORS,
+  calculateFromLineupLeaders
 };
 
 if (typeof module !== 'undefined' && module.exports) {
