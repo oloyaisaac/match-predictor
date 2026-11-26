@@ -87,9 +87,107 @@ the expected-goals or Poisson results above.
 Read the four numbers as the two matchups: home attack vs away defense, and
 away attack vs home defense. If all inputs in a pair are zero, the bar falls back to 50/50.
 
+## 💾 Saving a prediction & the percentage history
+
+A percentage like "Over 2.5: 80.5%" used to disappear the moment you changed a number. **Save prediction**
+(in the Prediction card) stores the match in Supabase, keeps every number, and later records what actually
+happened — so the next time 80.5% appears you can see how the last 80.5% went.
+
+### What one saved row contains
+
+- the two team names, plus an optional match date and league;
+- all 16 inputs (10 team stats, 5 league averages, the matches sampled);
+- both expected-goal values;
+- the nine percentages the page shows: home / draw / away, 1X, X2, 12, over 2.5, under 2.5, both teams to score;
+- once the match is played, the real score and the time it was entered — and therefore a hit or a miss
+  for every one of those markets.
+
+The browser sends only the raw inputs. `api/predictions.js` recomputes the model with `predictor.js`
+(the same file the page uses) before storing anything, so a saved row can never hold percentages the page
+did not show. Saving the identical prediction twice updates the existing row instead of duplicating it.
+
+### The point: "the same percentage, last time"
+
+Under the percentages sits **🔁 What happened when these percentages came up before**. For each of the nine
+markets it finds the settled predictions whose stored percentage is **exactly** the number on screen
+(80.5% matches 80.5%, not 80.4%) and shows:
+
+- how many settled matches had that percentage;
+- how many hit and how many missed;
+- the hit rate — but only from **3 similar matches**. Below that it says how many are recorded and "need 3",
+  because one lucky match is not a rate;
+- the most recent such match with its score, so "Mantova 2–1 Palermo → hit" is visible at a glance.
+
+If Over 2.5 has been at 80.5% four times and only two came in, that is worth knowing before trusting
+today's 80.5%. It is your own record, not a calibration curve: exact matching is strict (a 0.1-point
+difference is a different bucket) and a handful of matches proves very little.
+
+### What went right and what went wrong
+
+Type the real score into the saved table and the model's pick in each group — 1X2 winner, over/under 2.5,
+both teams to score — is marked ✓ or ✗. The line above the table totals it, for example:
+"12 settled of 19 saved · 1X2 winner right 7/12 (58%) · Over/Under 2.5 right 8/12 (67%) · Both teams to score
+right 6/12 (50%)". Unsettled rows are listed but never counted.
+
+### Who can do what
+
+There is no login. Everyone can read the list and its track record, and anyone can save. Each browser
+receives a random token (in `localStorage`) the first time it saves; only that browser may enter a result
+or delete the rows it created. Clearing site data or switching device loses those rights — the rows stay
+readable, and everything saved is public, so do not put anything private in a team name or league.
+
+### Where it lives
+
+Rows are stored in Supabase (project `bizflow-uganda-db`, table `public.match_predictions`) and are reached
+only through `api/predictions.js`. The table has row-level security enabled with no policies, and
+`anon`/`authenticated` are revoked, so the browser cannot query it directly: every read and write goes
+through the function.
+
+Set these on the Vercel project (Production, Preview and Development), then redeploy:
+
+| Variable | Value |
+|---|---|
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | the project's service-role key |
+
+The service key stays in the function's environment and never reaches the browser; never commit it.
+Without both variables the page predicts exactly as before and the save button says saving is not
+configured.
+
+The table (already created in that project):
+
+```sql
+create table public.match_predictions (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  home_team text not null, away_team text not null,
+  match_date date, league text,
+  inputs jsonb not null,
+  expected_home numeric(4,2) not null, expected_away numeric(4,2) not null,
+  p_home numeric(4,1) not null, p_draw numeric(4,1) not null, p_away numeric(4,1) not null,
+  p_1x numeric(4,1) not null, p_x2 numeric(4,1) not null, p_12 numeric(4,1) not null,
+  p_over25 numeric(4,1) not null, p_under25 numeric(4,1) not null, p_btts numeric(4,1) not null,
+  home_score smallint, away_score smallint, settled_at timestamptz,
+  owner_hash text not null, fingerprint text not null,
+  constraint match_predictions_owner_fingerprint_key unique (owner_hash, fingerprint)
+);
+alter table public.match_predictions enable row level security;
+```
+
+### Limits worth knowing
+
+- The page loads the 200 newest saved rows (500 at most); the history panel only compares what it loaded.
+- Writes are limited to 30 per 10 minutes per address, reads to 120, and bodies over 8 KB are refused.
+- Percentages are rounded to one decimal before they are compared, which is exactly the number on screen.
+- Team names accept letters, numbers, spaces and `. & ' ( ) / + -` (60 characters); dates must be real
+  calendar dates (`2026-11-26`).
+
 ## 🚀 How to use
 
-Just open `index.html` in any browser — no installation, no internet needed, zero dependencies.
+Just open `index.html` in any browser — no installation, no internet needed for predicting, zero dependencies.
+Saving predictions is the one part that needs the deployed site: the save API and the database are not
+reachable from a `file://` page, so the button explains that instead of failing silently.
 
 Or use it online via GitHub Pages (if enabled): `https://oloyaisaac.github.io/match-predictor/`
 
@@ -109,6 +207,10 @@ BTTS probability scores and simulated bets when compatible odds are present. No 
 payment system, validated betting edge or commercial data license is included. The lab
 explains the warm-up, assumptions, missing odds, and risks. Verify data-provider terms
 before using any data commercially; a free download is not necessarily licensed for resale.
+
+The football model itself lives in `predictor.js`; `index.html` uses it for the display and
+`api/predictions.js` uses it to recompute a saved prediction. Market and result maths shared by the
+page and the API live in `predictions.js`.
 
 Run automated checks with `node --test tests/*.test.js`.
 

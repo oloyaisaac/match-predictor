@@ -24,7 +24,7 @@
   .badge.away{background:#3d2b1f; color:var(--yellow);}
   label{display:block; font-size:.8rem; color:var(--muted); margin:10px 0 3px;}
   .hint{font-size:.7rem; color:var(--muted); opacity:.8;}
-  input[type=number], input[type=text]{width:100%; background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 10px; font-size:.95rem;}
+  input[type=number], input[type=text], input[type=date]{width:100%; background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:8px 10px; font-size:.95rem;}
   input:focus{outline:none; border-color:var(--blue);}
   .row{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
   .note{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 14px; font-size:.82rem; color:var(--muted); margin-bottom:18px;}
@@ -83,6 +83,29 @@
   .def-box .v{font-size:1.5rem; font-weight:700;}
   .def-box .l{font-size:.75rem; color:var(--muted); margin-top:2px;}
   .def-box .s{font-size:.72rem; color:var(--purple); margin-top:4px;}
+
+  .save-bar{display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:16px;}
+  .save-fields{display:flex; gap:12px; flex:1 1 300px;}
+  .save-fields>div{flex:1;}
+  .save-status{flex-basis:100%; font-size:.8rem; color:var(--green);}
+  .save-status.bad{color:#ffb4a9;}
+  button.primary{background:#1f6f3f; color:#fff; border:1px solid #2e8b57; border-radius:8px; padding:10px 18px; font-size:.9rem; font-weight:600; cursor:pointer;}
+  button.primary:disabled{opacity:.5; cursor:not-allowed;}
+  button.small{background:var(--panel2); color:var(--blue); border:1px solid var(--border); border-radius:6px; padding:5px 9px; font-size:.75rem; cursor:pointer; white-space:nowrap;}
+  button.small:hover{border-color:var(--blue);}
+  button.small.danger{color:#ffb4a9;}
+  table.history, table.saved{border-collapse:collapse; width:100%; margin-top:8px; font-size:.78rem;}
+  table.history th, table.history td, table.saved th, table.saved td{border:1px solid var(--border); padding:7px 9px; text-align:center; vertical-align:top;}
+  table.history th, table.saved th{background:var(--panel2); color:var(--muted); font-weight:600;}
+  table.history td.name, table.saved td.name{text-align:left; min-width:150px;}
+  .mini{font-size:.72rem; color:var(--muted);}
+  .hit{color:var(--green);}
+  .miss{color:#ffb4a9;}
+  .nowrap{white-space:nowrap;}
+  .score-entry{display:flex; gap:4px; align-items:center; justify-content:center;}
+  .score-entry input{width:48px; padding:4px 6px; text-align:center;}
+  .saved-summary{margin-top:6px; font-size:.82rem;}
+  .saved-card{margin-top:18px;}
 </style>
 </head>
 <body>
@@ -205,6 +228,14 @@
   <!-- RESULTS -->
   <div class="card results">
     <h2>📊 Prediction</h2>
+    <div class="save-bar">
+      <div class="save-fields">
+        <div><label for="save_date">Match date <span class="hint">(optional)</span></label><input type="date" id="save_date"></div>
+        <div><label for="save_league">League <span class="hint">(optional)</span></label><input type="text" id="save_league" maxlength="60" placeholder="e.g. Serie B"></div>
+      </div>
+      <button type="button" id="save_btn" class="primary" disabled>💾 Save prediction</button>
+      <div id="save_status" class="save-status" role="status" aria-live="polite"></div>
+    </div>
     <div class="lambda-box">
       <div class="lambda"><div class="v" id="lam_h">–</div><div class="l" id="lam_h_l">Home expected goals</div></div>
       <div class="lambda"><div class="v" id="lam_a">–</div><div class="l" id="lam_a_l">Away expected goals</div></div>
@@ -227,6 +258,16 @@
       <div class="stat"><div class="v" id="st_u25">–</div><div class="l">Under 2.5 goals</div><div class="odds" id="od_u25"></div></div>
       <div class="stat"><div class="v" id="st_btts">–</div><div class="l">Both teams to score</div><div class="odds" id="od_btts"></div></div>
     </div>
+
+    <h2 style="margin-top:22px;">🔁 What happened when these percentages came up before</h2>
+    <p class="hint" style="margin-top:0;">Every saved prediction whose real score you have entered, grouped by the <b>exact percentage</b> this match shows right now. If Over 2.5 was 80.5% last time and lost, this table says so next to today's 80.5%. It is your own record, not a guarantee — and a handful of matches proves very little.</p>
+    <div style="overflow-x:auto;">
+      <table class="history">
+        <thead><tr><th class="name">Market</th><th>This match</th><th>Seen before</th><th>Hit</th><th>Missed</th><th>Hit rate</th></tr></thead>
+        <tbody id="history_body"></tbody>
+      </table>
+    </div>
+    <p class="hint" id="history_note"></p>
 
     <h2 style="margin-top:22px;">🎯 Most likely scorelines</h2>
     <div class="scorelist" id="scorelist"></div>
@@ -253,6 +294,19 @@
     <div class="strength-labels">
       <span id="def_lbl_h"></span>
       <span id="def_lbl_a" style="text-align:right;"></span>
+    </div>
+  </div>
+
+  <div class="card saved-card">
+    <h2>💾 Saved predictions</h2>
+    <p class="hint" style="margin-top:0;">Every saved row keeps the inputs, the expected goals and all nine percentages, then shows what the real score did to each pick. Only the browser that saved a row can enter its result or delete it; everyone can read the list and its track record.</p>
+    <p id="saved_summary" class="saved-summary"></p>
+    <p id="saved_status" class="error" role="alert" hidden></p>
+    <div style="overflow-x:auto;">
+      <table class="saved">
+        <thead><tr><th>Date</th><th>Match</th><th>1X2</th><th>O/U 2.5</th><th>BTTS</th><th>Score</th><th>Right / wrong</th><th>Result</th></tr></thead>
+        <tbody id="saved_body"></tbody>
+      </table>
     </div>
   </div>
 
@@ -286,12 +340,10 @@
   <p class="footer-note">Educational tool. Probabilities are estimates, not guarantees — bet responsibly or not at all.</p>
 </div>
 
+<script src="predictor.js"></script>
+<script src="predictions.js"></script>
 <script>
-// ---- Fixed, hidden settings (keep it simple for the user) ----
-const HOME_BOOST = 1.12;   // home teams score ~12% more (historical average)
-const AWAY_DROP  = 0.95;   // away teams score ~5% less
-const SHRINK_K   = 8;      // Bayesian prior weight, in "matches" (~xG stabilisation horizon)
-const DEF_RANGE  = 0.4;    // smooth bounds: 0.60–1.40 around league average
+// ---- The model lives in predictor.js so the API can recompute the same numbers ----
 
 const defaults = {
   h_name:"Mantova", h_xg:1.48, h_xgot:1.46, h_xa:1.03, h_gp:0.85, h_dw:51.0,
@@ -299,144 +351,76 @@ const defaults = {
   lg_xg:1.35, lg_xgot:1.30, lg_xa:1.10, lg_gp:1.00, lg_dw:50.0, lg_n:6
 };
 
-function poisson(k,lam){ let p=Math.exp(-lam); for(let i=1;i<=k;i++) p*=lam/i; return p; }
 function g(id){ return Number(document.getElementById(id).value); }
 function escapeHTML(s){
-  return s.replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
 }
-
-// Reject incomplete and implausible values instead of silently predicting from them.
-function validateInputs(){
-  const fields = [
-    ...['h','a'].flatMap(side => [
-      [`${side}_xg`, 0, 10], [`${side}_xgot`, 0, 10], [`${side}_xa`, 0, 10],
-      [`${side}_gp`, -50, 50], [`${side}_dw`, 0, 200]
-    ]),
-    ['lg_xg', 0, 10], ['lg_xgot', 0, 10], ['lg_xa', 0.01, 10],
-    ['lg_gp', 0.01, 10], ['lg_dw', 0.01, 200], ['lg_n', 1, 38]
-  ];
-  for(const [id, min, max] of fields){
+// Blank inputs become NaN so they fail validation instead of silently counting as zero.
+function readValues(){
+  const values = {};
+  for(const [id] of Predictor.FIELDS){
     const el = document.getElementById(id);
-    const value = Number(el.value);
-    if(el.value.trim() === '' || !Number.isFinite(value) || value < min || value > max || (id === 'lg_n' && !Number.isInteger(value))){
-      return `${id.replace(/_/g, ' ')} must be ${id === 'lg_n' ? 'a whole number ' : ''}between ${min} and ${max}.`;
-    }
+    const raw = el && el.value != null ? String(el.value) : '';
+    values[id] = raw.trim() === '' ? NaN : Number(raw);
   }
-  return '';
+  return values;
 }
+function validateInputs(){ return Predictor.validate(readValues()); }
 function pct(x){ return (x*100).toFixed(1)+"%"; }
 function odds(x){ return x>0.001 ? "fair odds "+(1/x).toFixed(2) : ""; }
 
-// Bayesian shrinkage: pull a raw small-sample stat toward the league average.
-function shrink(raw, avg, n, k){ return (n*raw + k*avg)/(n+k); }
+let currentModel = null;
+let currentProbabilities = null;
 
-// Signed deviations handle negative goals prevented without a hard cutoff.
-// asinh reduces extreme inputs; tanh smoothly limits their impact on predictions.
-function defensiveIndex(gpS, dwS, avgGp, avgDw){
-  const gpDeviation = Math.asinh((gpS - avgGp) / Math.max(avgGp, 1));
-  const duelDeviation = Math.asinh((dwS - avgDw) / avgDw);
-  return 1 + DEF_RANGE * Math.tanh((gpDeviation + duelDeviation) / 2);
-}
-
-// Expected goals from SHRUNK attacking stats and the OPPONENT's defensive index.
-function lambda(xg, xgot, xa, leagueXA, oppDef, isHome){
-  // 1) attack base: mostly xG, some xGOT (finishing), a touch of xA (creativity)
-  let atk = 0.5*xg + 0.3*xgot + 0.2*(xa/leagueXA)*xg;
-  // 2) opponent adjustment: strong defense divides your attack, weak defense multiplies it
-  atk *= 1/oppDef;
-  // 3) automatic home advantage
-  atk *= isHome ? HOME_BOOST : AWAY_DROP;
-  return Math.max(0.05, atk);
+function showError(box, message){
+  box.textContent = message;
+  box.hidden = !message;
+  document.querySelector('.adj-card').hidden = !!message;
+  document.querySelector('.results').hidden = !!message;
 }
 
 function calc(){
-  const error = validateInputs();
   const errorBox = document.getElementById("validation_error");
-  errorBox.textContent = error;
-  errorBox.hidden = !error;
-  document.querySelector('.adj-card').hidden = !!error;
-  document.querySelector('.results').hidden = !!error;
-  if(error) return;
-  const hName = document.getElementById("h_name").value || "Home";
-  const aName = document.getElementById("a_name").value || "Away";
-
-  // Inputs have been validated before calculating.
-  const avg = { xg:g("lg_xg"), xgot:g("lg_xgot"), xa:g("lg_xa"), gp:g("lg_gp"), dw:g("lg_dw") };
-  const n = g("lg_n");
-
-  // ---- 1) Shrink every raw input toward the league average ----
-  const raw = {
-    h:{xg:g("h_xg"), xgot:g("h_xgot"), xa:g("h_xa"), gp:g("h_gp"), dw:g("h_dw")},
-    a:{xg:g("a_xg"), xgot:g("a_xgot"), xa:g("a_xa"), gp:g("a_gp"), dw:g("a_dw")}
-  };
-  const S = {
-    h:{ xg:shrink(raw.h.xg, avg.xg, n, SHRINK_K),
-        xgot:shrink(raw.h.xgot, avg.xgot, n, SHRINK_K),
-        xa:shrink(raw.h.xa, avg.xa, n, SHRINK_K),
-        gp:shrink(raw.h.gp, avg.gp, n, SHRINK_K),
-        dw:shrink(raw.h.dw, avg.dw, n, SHRINK_K) },
-    a:{ xg:shrink(raw.a.xg, avg.xg, n, SHRINK_K),
-        xgot:shrink(raw.a.xgot, avg.xgot, n, SHRINK_K),
-        xa:shrink(raw.a.xa, avg.xa, n, SHRINK_K),
-        gp:shrink(raw.a.gp, avg.gp, n, SHRINK_K),
-        dw:shrink(raw.a.dw, avg.dw, n, SHRINK_K) }
-  };
-
-  // ---- 2) Defensive index per team (each attack is scored against the other) ----
-  const defH = defensiveIndex(S.h.gp, S.h.dw, avg.gp, avg.dw);
-  const defA = defensiveIndex(S.a.gp, S.a.dw, avg.gp, avg.dw);
-
-  // ---- 3) Expected goals from corrected inputs ----
-  const lh = lambda(S.h.xg, S.h.xgot, S.h.xa, avg.xa, defA, true);
-  const la = lambda(S.a.xg, S.a.xgot, S.a.xa, avg.xa, defH, false);
-
-  if(!Number.isFinite(lh) || !Number.isFinite(la) || lh > 20 || la > 20){
-    errorBox.textContent = "These inputs produce more than 20 expected goals for a team. Check the team stats and league averages.";
-    errorBox.hidden = false;
-    document.querySelector('.adj-card').hidden = true;
-    document.querySelector('.results').hidden = true;
+  const values = readValues();
+  const error = Predictor.validate(values);
+  const model = error ? { error } : Predictor.compute(values);
+  if(model.error){
+    currentModel = null; currentProbabilities = null;
+    showError(errorBox, model.error);
+    renderHistory(null);
+    updateSaveState();
     return;
   }
+  showError(errorBox, '');
+  currentModel = model;
+  currentProbabilities = model.probabilities;
+
+  const hName = document.getElementById("h_name").value || "Home";
+  const aName = document.getElementById("a_name").value || "Away";
+  const raw = model.raw, S = model.shrunk, lh = model.lambdaHome, la = model.lambdaAway;
+  const defH = model.defensiveIndex.home, defA = model.defensiveIndex.away;
+
   document.getElementById("lam_h").textContent = lh.toFixed(2);
   document.getElementById("lam_a").textContent = la.toFixed(2);
   document.getElementById("lam_h_l").textContent = hName+" expected goals";
   document.getElementById("lam_a_l").textContent = aName+" expected goals";
 
-  // Include enough of both Poisson tails for accurate win/draw/loss and top scores.
-  const maxLambda = Math.max(lh, la);
-  const MAX = Math.ceil(maxLambda + 12 * Math.sqrt(maxLambda) + 20);
-  let pH=0,pD=0,pA=0;
-  const M=[];
-  const homePoisson = Array.from({length:MAX+1}, (_, i) => poisson(i,lh));
-  const awayPoisson = Array.from({length:MAX+1}, (_, i) => poisson(i,la));
-  for(let i=0;i<=MAX;i++){ M[i]=[]; for(let j=0;j<=MAX;j++){
-    const p = homePoisson[i]*awayPoisson[j];
-    M[i][j]=p;
-    if(i>j)pH+=p; else if(i===j)pD+=p; else pA+=p;
-  }}
-  const tot=pH+pD+pA; pH/=tot;pD/=tot;pA/=tot;
-  const sum = lh + la;
-  const pO25 = 1 - Math.exp(-sum)*(1 + sum + sum*sum/2);
-  const pBTTS = (1 - Math.exp(-lh))*(1 - Math.exp(-la));
-
-  document.getElementById("bar_h").style.width=(pH*100)+"%";
-  document.getElementById("bar_d").style.width=(pD*100)+"%";
-  document.getElementById("bar_a").style.width=(pA*100)+"%";
-  document.getElementById("bar_h").textContent=pct(pH);
-  document.getElementById("bar_d").textContent=pct(pD);
-  document.getElementById("bar_a").textContent=pct(pA);
+  const probs = model.probabilities;
+  document.getElementById("bar_h").style.width=(probs.home*100)+"%";
+  document.getElementById("bar_d").style.width=(probs.draw*100)+"%";
+  document.getElementById("bar_a").style.width=(probs.away*100)+"%";
+  document.getElementById("bar_h").textContent=pct(probs.home);
+  document.getElementById("bar_d").textContent=pct(probs.draw);
+  document.getElementById("bar_a").textContent=pct(probs.away);
   document.getElementById("lbl_h").textContent=hName+" win";
   document.getElementById("lbl_a").textContent=aName+" win";
 
   const set=(id,p)=>{document.getElementById("st_"+id).textContent=pct(p);document.getElementById("od_"+id).textContent=odds(p);};
-  set("1x",pH+pD); set("x2",pA+pD); set("12",pH+pA);
-  set("o25",pO25); set("u25",1-pO25); set("btts",pBTTS);
+  set("1x",probs.homeOrDraw); set("x2",probs.awayOrDraw); set("12",probs.noDraw);
+  set("o25",probs.over25); set("u25",probs.under25); set("btts",probs.btts);
 
-  const flat=[];
-  for(let i=0;i<=MAX;i++)for(let j=0;j<=MAX;j++)flat.push({i,j,p:M[i][j]});
-  flat.sort((x,y)=>y.p-x.p);
-  document.getElementById("scorelist").innerHTML = flat.slice(0,6)
-    .map(s=>`<div class="scorechip"><b>${s.i}–${s.j}</b> &nbsp;${pct(s.p)}</div>`).join("");
+  document.getElementById("scorelist").innerHTML = Predictor.topScorelines(model.grid, 6)
+    .map(s=>`<div class="scorechip"><b>${s.home}–${s.away}</b> &nbsp;${pct(s.p)}</div>`).join("");
 
   const SHOW=6;
   let html="<tr><th>"+escapeHTML(hName)+" \\ "+escapeHTML(aName)+"</th>";
@@ -444,7 +428,7 @@ function calc(){
   for(let i=0;i<=SHOW;i++){
     html+="<tr><th>"+i+"</th>";
     for(let j=0;j<=SHOW;j++){
-      const p=M[i][j]*100;
+      const p=model.grid[i][j]*100;
       const alpha=Math.min(p/14,1);
       html+=`<td style="background:rgba(88,166,255,${(alpha*0.55).toFixed(2)})">${p.toFixed(1)}</td>`;
     }
@@ -501,6 +485,308 @@ function calc(){
   document.getElementById("atk_lbl_a").innerHTML = "<b>"+escapeHTML(aName)+"</b> · xG+xGOT "+aAtk.toFixed(2);
   document.getElementById("def_lbl_h").innerHTML = "<b>"+escapeHTML(hName)+"</b> · Goals prevented "+hGp.toFixed(2)+" · Duels "+hDw.toFixed(1);
   document.getElementById("def_lbl_a").innerHTML = "<b>"+escapeHTML(aName)+"</b> · Goals prevented "+aGp.toFixed(2)+" · Duels "+aDw.toFixed(1);
+
+  renderHistory(probs);
+  updateSaveState();
+}
+
+// ---- Saved predictions: save, list, record the real score, look up similar percentages ----
+
+const state = {
+  token: '',
+  rows: [],
+  configured: null,
+  configMessage: '',
+  loadError: '',
+  busy: false
+};
+
+const MINIMUM_HISTORY = 3;
+
+function newToken(){
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random()*256);
+  return Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
+}
+
+// A random per-device token decides which saved rows this browser may edit. It is not an
+// account: clearing site data loses it, and rows already saved become read-only here.
+function deviceToken(){
+  try {
+    let token = localStorage.getItem('match-predictor-device');
+    if(!token || !/^[A-Za-z0-9_-]{16,80}$/.test(token)){
+      token = newToken();
+      localStorage.setItem('match-predictor-device', token);
+    }
+    return token;
+  } catch { return ''; }
+}
+
+function setSaveStatus(message, bad){
+  const el = document.getElementById('save_status');
+  el.textContent = message || '';
+  el.classList.toggle('bad', !!bad);
+}
+
+function updateSaveState(){
+  const button = document.getElementById('save_btn');
+  if(!button) return;
+  const blocked = !currentModel ? 'Fix the inputs above first.'
+    : state.configured === false ? 'Saving is not configured on this deployment.'
+    : state.token === '' ? 'This browser cannot store a save token (private mode?).'
+    : '';
+  button.disabled = !!blocked || state.busy;
+  button.title = blocked;
+}
+
+function formatDate(value){
+  if(!value) return '';
+  const date = new Date(value);
+  if(Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function marketCell(row){
+  const p = row.probabilities;
+  return `<div class="mini">1 ${Number(p.home).toFixed(1)}% · X ${Number(p.draw).toFixed(1)}% · 2 ${Number(p.away).toFixed(1)}%</div>`;
+}
+
+function scoreCell(row){
+  if(row.homeScore === null) return '<span class="mini">not played yet</span>';
+  return `<b>${row.homeScore}–${row.awayScore}</b>`;
+}
+
+// What went right and what went wrong for one settled row: the model's pick in each group.
+function marksCell(row){
+  if(row.homeScore === null) return '<span class="mini">enter the score to check it</span>';
+  const pick = Predictions.picks(row);
+  const pick1x2 = { home: '1', draw: 'X', away: '2' }[pick['1X2']];
+  const ok = key => Predictions.settles(key, row.homeScore, row.awayScore);
+  const mark = good => `<span class="${good ? 'hit' : 'miss'}">${good ? '✓' : '✗'}</span>`;
+  return `<span class="mini">1X2 ${pick1x2} ${mark(ok(pick['1X2']))} · O/U ${pick.goals === 'over25' ? 'O2.5' : 'U2.5'} ${mark(ok(pick.goals))}`
+    + ` · BTTS ${pick.btts ? 'yes' : 'no'} ${mark(ok('btts') === pick.btts)}</span>`;
+}
+
+function actionsCell(row){
+  if(!row.mine) return '<span class="mini" title="Saved from another browser or device">—</span>';
+  if(row.homeScore === null){
+    return `<div class="score-entry">
+      <input type="number" min="0" max="99" step="1" id="score_h_${row.id}" aria-label="Home goals" placeholder="H">
+      <span>–</span>
+      <input type="number" min="0" max="99" step="1" id="score_a_${row.id}" aria-label="Away goals" placeholder="A">
+      <button type="button" class="small" data-action="settle" data-id="${row.id}">Save result</button>
+    </div>`;
+  }
+  return `<button type="button" class="small danger" data-action="delete" data-id="${row.id}">Delete</button>`;
+}
+
+function renderSaved(){
+  const body = document.getElementById('saved_body');
+  const summary = document.getElementById('saved_summary');
+  const status = document.getElementById('saved_status');
+  if(!body) return;
+
+  if(state.loadError){
+    status.textContent = state.loadError;
+    status.hidden = false;
+    status.classList.add('bad');
+  } else if(state.configured === false){
+    status.textContent = state.configMessage || 'Saving is not configured on this deployment.';
+    status.hidden = false;
+    status.classList.add('bad');
+  } else {
+    status.hidden = true;
+    status.classList.remove('bad');
+  }
+
+  const totals = Predictions.summary(state.rows);
+  summary.textContent = totals.settled
+    ? `${totals.settled} settled of ${totals.total} saved · ` + totals.groups
+        .map(g => `${g.label} right ${g.correct}/${g.total}${g.total ? ` (${Math.round(g.rate*100)}%)` : ''}`).join(' · ')
+    : `${totals.total} saved · no results entered yet, so there is nothing to score.`;
+
+  if(!state.rows.length){
+    body.innerHTML = '<tr><td colspan="8" class="mini">Nothing saved yet. Calculate a match above and press “Save prediction”.</td></tr>';
+    return;
+  }
+
+  body.innerHTML = state.rows.map(row => `<tr>
+    <td class="nowrap">${escapeHTML(formatDate(row.matchDate || row.createdAt))}</td>
+    <td><b>${escapeHTML(row.homeTeam)}</b> vs <b>${escapeHTML(row.awayTeam)}</b>${row.league ? `<div class="mini">${escapeHTML(row.league)}</div>` : ''}</td>
+    <td>${marketCell(row)}</td>
+    <td class="nowrap"><div class="mini">O2.5 ${Number(row.probabilities.over25).toFixed(1)}% · U2.5 ${Number(row.probabilities.under25).toFixed(1)}%</div></td>
+    <td class="nowrap"><div class="mini">${Number(row.probabilities.btts).toFixed(1)}%</div></td>
+    <td class="nowrap">${scoreCell(row)}</td>
+    <td>${marksCell(row)}</td>
+    <td>${actionsCell(row)}</td>
+  </tr>`).join('');
+}
+
+// The heart of the feature: for each percentage shown above, what happened last time a
+// saved prediction showed exactly that percentage.
+function renderHistory(probabilities){
+  const body = document.getElementById('history_body');
+  const note = document.getElementById('history_note');
+  if(!body) return;
+
+  if(!probabilities){
+    body.innerHTML = '<tr><td colspan="6" class="mini">Fix the inputs above to compare them with your saved history.</td></tr>';
+    note.textContent = '';
+    return;
+  }
+
+  const rows = Predictions.history(state.rows, probabilities, MINIMUM_HISTORY);
+  body.innerHTML = rows.map(row => {
+    const latest = row.matches[0];
+    const detail = latest
+      ? `<div class="mini">last: ${escapeHTML(latest.homeTeam)} ${latest.homeScore}–${latest.awayScore} ${escapeHTML(latest.awayTeam)} → ${latest.hit ? '<span class="hit">hit</span>' : '<span class="miss">missed</span>'}</div>`
+      : '';
+    const rate = row.enough
+      ? `<b>${Math.round(row.rate*100)}%</b>`
+      : (row.total ? `<span class="mini">need ${row.minimum}</span>` : '<span class="mini">never seen</span>');
+    return `<tr>
+      <td class="name">${escapeHTML(row.label)}${detail}</td>
+      <td class="nowrap"><b>${row.value.toFixed(1)}%</b></td>
+      <td>${row.total || '—'}</td>
+      <td class="hit">${row.total ? row.hits : '—'}</td>
+      <td class="miss">${row.total ? row.misses : '—'}</td>
+      <td>${rate}</td>
+    </tr>`;
+  }).join('');
+
+  const settled = Predictions.isSettled ? state.rows.filter(Predictions.isSettled).length : 0;
+  const seen = rows.filter(r => r.total).length;
+  note.textContent = settled
+    ? `${settled} settled prediction${settled === 1 ? '' : 's'} in your history · ${seen} of ${rows.length} percentages above have been seen before.`
+      + ' A rate is only shown from 3 similar matches; fewer than that says nothing reliable.'
+    : 'Nothing in your history has a real score yet. Save a prediction and enter the result below — from then on, matching percentages show what actually happened.'
+      + ' A rate is only shown from 3 similar matches.';
+}
+
+function loadPredictions(){
+  if(state.busy) return Promise.resolve();
+  state.busy = true;
+  return fetch('/api/predictions?limit=300', {
+    cache: 'no-store',
+    headers: state.token ? { 'x-device-token': state.token } : {}
+  })
+    .then(async response => {
+      const body = await response.json().catch(() => ({}));
+      if(!response.ok) throw new Error(body.error || `The saved list could not be loaded (${response.status}).`);
+      state.configured = body.configured !== false;
+      state.configMessage = body.message || '';
+      state.rows = Array.isArray(body.predictions) ? body.predictions : [];
+      state.loadError = '';
+    })
+    .catch(err => {
+      state.rows = [];
+      state.configured = null;
+      state.loadError = `Saved predictions are unavailable right now: ${err.message} If you opened this file directly, saving only works on the deployed site.`;
+    })
+    .finally(() => {
+      state.busy = false;
+      renderSaved();
+      renderHistory(currentProbabilities);
+      updateSaveState();
+    });
+}
+
+async function savePrediction(){
+  if(!currentModel || state.busy) return;
+  state.busy = true;
+  updateSaveState();
+  setSaveStatus('Saving…');
+  try {
+    const response = await fetch('/api/predictions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceToken: state.token,
+        homeTeam: document.getElementById('h_name').value,
+        awayTeam: document.getElementById('a_name').value,
+        matchDate: document.getElementById('save_date').value || null,
+        league: document.getElementById('save_league').value || null,
+        inputs: readValues()
+      })
+    });
+    const body = await response.json().catch(() => ({}));
+    if(!response.ok) throw new Error(body.error || `Saving failed (${response.status}).`);
+    const saved = body.prediction;
+    setSaveStatus(body.created === false
+      ? 'That exact prediction was already saved — its time was refreshed instead of adding a duplicate.'
+      : `Saved ${saved.homeTeam} vs ${saved.awayTeam} with these percentages and expected goals. Enter the real score in the table below when the match ends.`);
+    state.busy = false;
+    await loadPredictions();
+  } catch (err) {
+    setSaveStatus(err.message, true);
+  } finally {
+    state.busy = false;
+    updateSaveState();
+  }
+}
+
+async function recordResult(id){
+  const home = Number(document.getElementById(`score_h_${id}`).value);
+  const away = Number(document.getElementById(`score_a_${id}`).value);
+  if(!Number.isInteger(home) || home < 0 || home > 99 || !Number.isInteger(away) || away < 0 || away > 99){
+    setSaveStatus('Enter both scores as whole numbers between 0 and 99.', true);
+    return;
+  }
+  state.busy = true;
+  updateSaveState();
+  try {
+    const response = await fetch('/api/predictions', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceToken: state.token, id, homeScore: home, awayScore: away })
+    });
+    const body = await response.json().catch(() => ({}));
+    if(!response.ok) throw new Error(body.error || `The result could not be saved (${response.status}).`);
+    setSaveStatus(`Result ${home}–${away} saved. The percentage history has been updated.`);
+    state.busy = false;
+    await loadPredictions();
+  } catch (err) {
+    setSaveStatus(err.message, true);
+  } finally {
+    state.busy = false;
+    updateSaveState();
+  }
+}
+
+async function deletePrediction(id){
+  if(!window.confirm('Delete this saved prediction? Its percentage history is removed too.')) return;
+  state.busy = true;
+  updateSaveState();
+  try {
+    const response = await fetch(`/api/predictions?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'x-device-token': state.token }
+    });
+    const body = await response.json().catch(() => ({}));
+    if(!response.ok) throw new Error(body.error || `The prediction could not be deleted (${response.status}).`);
+    setSaveStatus('Saved prediction deleted.');
+    state.busy = false;
+    await loadPredictions();
+  } catch (err) {
+    setSaveStatus(err.message, true);
+  } finally {
+    state.busy = false;
+    updateSaveState();
+  }
+}
+
+function initSavedPredictions(){
+  state.token = deviceToken();
+  document.getElementById('save_btn').addEventListener('click', savePrediction);
+  document.getElementById('saved_body').addEventListener('click', event => {
+    const button = event.target.closest('button[data-action]');
+    if(!button) return;
+    const id = Number(button.dataset.id);
+    if(button.dataset.action === 'settle') recordResult(id);
+    if(button.dataset.action === 'delete') deletePrediction(id);
+  });
+  loadPredictions();
 }
 
 function resetDefaults(){
@@ -510,6 +796,11 @@ function resetDefaults(){
 
 document.querySelectorAll("input").forEach(el=>el.addEventListener("input",calc));
 calc();
+// The vm-based tests run this script without a network, so wiring the saved list waits for
+// a real browser.
+if(typeof fetch === 'function' && typeof localStorage !== 'undefined' && document.getElementById('saved_body').addEventListener){
+  try { initSavedPredictions(); } catch (err) { console.error('Saved predictions could not start:', err); }
+}
 </script>
 <nav class="experiment-menu" aria-label="Research menu">
   <details>
