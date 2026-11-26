@@ -108,15 +108,20 @@ did not show. Saving the identical prediction twice updates the existing row ins
 
 ### The point: "the same percentage, last time"
 
-Under the percentages sits **🔁 What happened when these percentages came up before**. For each of the nine
-markets it finds the settled predictions whose stored percentage is **exactly** the number on screen
-(80.5% matches 80.5%, not 80.4%) and shows:
+At the **top of the Prediction card**, directly under the save bar, sits **🔁 Same percentage, last time**.
+For each of the nine markets it finds the settled predictions whose stored percentage is **exactly** the
+number this match shows (80.5% matches 80.5%, not 80.4%) and lists them:
 
-- how many settled matches had that percentage;
-- how many hit and how many missed;
+- every matching match as its own chip — **team names, the real score and ✓ or ✗** for that market, newest
+  first — so "Mantova 2–1 Palermo ✓" is the actual result, not an estimate;
+- up to four results inline; any further ones sit behind a "+N earlier matches" toggle;
+- how many settled matches had that percentage, how many hit, how many missed;
 - the hit rate — but only from **3 similar matches**. Below that it says how many are recorded and "need 3",
   because one lucky match is not a rate;
-- the most recent such match with its score, so "Mantova 2–1 Palermo → hit" is visible at a glance.
+- today's percentage repeated in the row, so the panel reads on its own above the prediction.
+
+Markets with no exact match yet are listed in one muted line under the rows ("No settled match yet has had
+exactly: Draw 23.9% · X2 66.9% …") rather than nine empty rows.
 
 If Over 2.5 has been at 80.5% four times and only two came in, that is worth knowing before trusting
 today's 80.5%. It is your own record, not a calibration curve: exact matching is strict (a 0.1-point

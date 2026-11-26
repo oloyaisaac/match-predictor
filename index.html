@@ -106,6 +106,14 @@
   .score-entry input{width:48px; padding:4px 6px; text-align:center;}
   .saved-summary{margin-top:6px; font-size:.82rem;}
   .saved-card{margin-top:18px;}
+  table.history td.results{text-align:left; min-width:280px;}
+  .res-chip{display:inline-block; background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:3px 8px; margin:2px 4px 2px 0; font-size:.72rem; white-space:nowrap;}
+  .res-chip.hit{border-color:#2e8b57;}
+  .res-chip.miss{border-color:#b85c50;}
+  details.more{margin:6px 0 0; background:none; border:0; border-radius:0; padding:0;}
+  details.more summary{font-size:.72rem; font-weight:600; color:var(--blue); list-style:none;}
+  details.more summary::-webkit-details-marker{display:none;}
+  details.more summary:hover{text-decoration:underline;}
 </style>
 </head>
 <body>
@@ -236,6 +244,17 @@
       <button type="button" id="save_btn" class="primary" disabled>💾 Save prediction</button>
       <div id="save_status" class="save-status" role="status" aria-live="polite"></div>
     </div>
+    <h2>🔁 Same percentage, last time</h2>
+    <p class="hint" style="margin-top:0;">For every market, the saved matches whose percentage is <b>exactly</b> the number this match shows right now — with the real score and whether that market came in. Today's percentage is repeated in each row so it can be read against the prediction below.</p>
+    <div style="overflow-x:auto;">
+      <table class="history">
+        <thead><tr><th class="name">Market · today</th><th>Seen</th><th>Hit</th><th>Missed</th><th>Rate</th><th class="name">What actually happened</th></tr></thead>
+        <tbody id="history_body"></tbody>
+      </table>
+    </div>
+    <p class="hint" id="history_note"></p>
+
+    <h2 style="margin-top:22px;">⚽ Expected goals &amp; probabilities</h2>
     <div class="lambda-box">
       <div class="lambda"><div class="v" id="lam_h">–</div><div class="l" id="lam_h_l">Home expected goals</div></div>
       <div class="lambda"><div class="v" id="lam_a">–</div><div class="l" id="lam_a_l">Away expected goals</div></div>
@@ -259,15 +278,6 @@
       <div class="stat"><div class="v" id="st_btts">–</div><div class="l">Both teams to score</div><div class="odds" id="od_btts"></div></div>
     </div>
 
-    <h2 style="margin-top:22px;">🔁 What happened when these percentages came up before</h2>
-    <p class="hint" style="margin-top:0;">Every saved prediction whose real score you have entered, grouped by the <b>exact percentage</b> this match shows right now. If Over 2.5 was 80.5% last time and lost, this table says so next to today's 80.5%. It is your own record, not a guarantee — and a handful of matches proves very little.</p>
-    <div style="overflow-x:auto;">
-      <table class="history">
-        <thead><tr><th class="name">Market</th><th>This match</th><th>Seen before</th><th>Hit</th><th>Missed</th><th>Hit rate</th></tr></thead>
-        <tbody id="history_body"></tbody>
-      </table>
-    </div>
-    <p class="hint" id="history_note"></p>
 
     <h2 style="margin-top:22px;">🎯 Most likely scorelines</h2>
     <div class="scorelist" id="scorelist"></div>
@@ -623,8 +633,17 @@ function renderSaved(){
   </tr>`).join('');
 }
 
-// The heart of the feature: for each percentage shown above, what happened last time a
-// saved prediction showed exactly that percentage.
+// The heart of the feature: for each percentage above, the saved matches that had exactly
+// that percentage, with the real result and whether the market came in.
+const HISTORY_CHIPS = 4;
+
+function resultChip(match){
+  const when = match.matchDate ? formatDate(match.matchDate) : '';
+  const mark = match.hit ? '<span class="hit">✓</span>' : '<span class="miss">✗</span>';
+  return `<span class="res-chip ${match.hit ? 'hit' : 'miss'}"><b>${escapeHTML(match.homeTeam)} ${match.homeScore}–${match.awayScore} ${escapeHTML(match.awayTeam)}</b> ${mark}`
+    + (when ? `<span class="mini"> · ${escapeHTML(when)}</span>` : '') + '</span>';
+}
+
 function renderHistory(probabilities){
   const body = document.getElementById('history_body');
   const note = document.getElementById('history_note');
@@ -637,31 +656,41 @@ function renderHistory(probabilities){
   }
 
   const rows = Predictions.history(state.rows, probabilities, MINIMUM_HISTORY);
-  body.innerHTML = rows.map(row => {
-    const latest = row.matches[0];
-    const detail = latest
-      ? `<div class="mini">last: ${escapeHTML(latest.homeTeam)} ${latest.homeScore}–${latest.awayScore} ${escapeHTML(latest.awayTeam)} → ${latest.hit ? '<span class="hit">hit</span>' : '<span class="miss">missed</span>'}</div>`
+  const seen = rows.filter(row => row.total);
+  const unseen = rows.filter(row => !row.total);
+  const parts = [];
+
+  for(const row of seen){
+    const chips = row.matches.slice(0, HISTORY_CHIPS).map(resultChip).join(' ');
+    const rest = row.matches.slice(HISTORY_CHIPS);
+    const more = rest.length
+      ? `<details class="more"><summary>+${rest.length} earlier match${rest.length === 1 ? '' : 'es'}</summary>${rest.map(resultChip).join(' ')}</details>`
       : '';
     const rate = row.enough
       ? `<b>${Math.round(row.rate*100)}%</b>`
-      : (row.total ? `<span class="mini">need ${row.minimum}</span>` : '<span class="mini">never seen</span>');
-    return `<tr>
-      <td class="name">${escapeHTML(row.label)}${detail}</td>
-      <td class="nowrap"><b>${row.value.toFixed(1)}%</b></td>
-      <td>${row.total || '—'}</td>
-      <td class="hit">${row.total ? row.hits : '—'}</td>
-      <td class="miss">${row.total ? row.misses : '—'}</td>
+      : `<span class="mini">need ${row.minimum}</span>`;
+    parts.push(`<tr>
+      <td class="name">${escapeHTML(row.label)}<div class="mini">today ${row.value.toFixed(1)}%</div></td>
+      <td>${row.total}</td>
+      <td class="hit">${row.hits}</td>
+      <td class="miss">${row.misses}</td>
       <td>${rate}</td>
-    </tr>`;
-  }).join('');
+      <td class="name results">${chips}${more}</td>
+    </tr>`);
+  }
 
-  const settled = Predictions.isSettled ? state.rows.filter(Predictions.isSettled).length : 0;
-  const seen = rows.filter(r => r.total).length;
+  if(!parts.length){
+    parts.push('<tr><td colspan="6" class="mini">No settled saved match has had exactly these percentages yet. Save a prediction, then enter the real score in the saved table at the bottom — from then on, a percentage like this shows its actual result here, including whether it came in.</td></tr>');
+  } else if(unseen.length){
+    parts.push(`<tr><td colspan="6" class="mini">No settled match yet has had exactly: ${unseen.map(row => `${escapeHTML(row.label)} ${row.value.toFixed(1)}%`).join(' · ')}</td></tr>`);
+  }
+  body.innerHTML = parts.join('');
+
+  const settled = state.rows.filter(Predictions.isSettled).length;
   note.textContent = settled
-    ? `${settled} settled prediction${settled === 1 ? '' : 's'} in your history · ${seen} of ${rows.length} percentages above have been seen before.`
-      + ' A rate is only shown from 3 similar matches; fewer than that says nothing reliable.'
-    : 'Nothing in your history has a real score yet. Save a prediction and enter the result below — from then on, matching percentages show what actually happened.'
-      + ' A rate is only shown from 3 similar matches.';
+    ? `${settled} settled prediction${settled === 1 ? '' : 's'} in your history · ${seen.length} of ${rows.length} percentages above appear in it.`
+      + ' A hit rate appears from 3 matches with the same percentage; the actual results show as soon as there is one.'
+    : 'Nothing in your history has a real score yet. Save a prediction and enter the result in the saved table below — from then on, every matching percentage shows exactly what happened.';
 }
 
 function loadPredictions(){
