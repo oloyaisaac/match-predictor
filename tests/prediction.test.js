@@ -18,6 +18,9 @@ function app() {
     querySelectorAll() { return []; }
   };
   const context = vm.createContext({ document });
+  // The page loads the shared model and the market maths as separate files.
+  vm.runInContext(fs.readFileSync('predictor.js', 'utf8'), context);
+  vm.runInContext(fs.readFileSync('predictions.js', 'utf8'), context);
   vm.runInContext(script, context);
   return { elements, panels, calc: () => vm.runInContext('calc()', context) };
 }
