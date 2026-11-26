@@ -1,0 +1,44 @@
+name: test
+
+# The app is a single dependency-free HTML file, so there is nothing to install
+# and nothing to build. CI runs the model tests on every push and PR so a
+# regression in the maths cannot land quietly.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      # No `npm install`: the project has no dependencies. The step exists so a
+      # future dependency would be installed deliberately, not silently.
+      - name: Unit tests
+        run: npm test
+
+      - name: index.html is served as-is (no build artefacts expected)
+        run: |
+          test -f index.html
+          # The file must not reference anything it does not ship.
+          if grep -nE '(src|href)="(https?:)?//' index.html; then
+            echo "::error::index.html must not load external resources — the README promises it works offline."
+            exit 1
+          fi
+          echo "OK: index.html is self-contained ($(wc -c < index.html) bytes)"
