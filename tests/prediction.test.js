@@ -39,10 +39,15 @@ test('the app stays self-contained, so "works offline" keeps being true', () => 
   assert.doesNotMatch(html, /\bimport\s*\(|\bfrom\s+['"]https?:/, 'no remote imports');
 });
 
-test('index.html has exactly one inline script, which is what the harness evaluates', () => {
+test('index.html has exactly one inline script, and only local modules the harness loads', () => {
   const html = fs.readFileSync('index.html', 'utf8');
-  const scripts = html.match(/<script\b/g) || [];
-  assert.equal(scripts.length, 1, 'app() evaluates a single inline <script>; a second one would go untested');
+  const inline = html.match(/<script>/g) || [];
+  assert.equal(inline.length, 1, 'app() evaluates a single inline <script>; a second one would go untested');
+  // predictor.js and predictions.js are shared with the API, so they are separate files.
+  // app() loads them into the same vm context, and they must stay local and on disk.
+  const sources = [...html.matchAll(/<script\s+src="([^"]+)"><\/script>/g)].map((m) => m[1]).sort();
+  assert.deepEqual(sources, ['predictions.js', 'predictor.js'], 'add new page scripts to app() and to this list');
+  for (const source of sources) assert.ok(fs.existsSync(source), `${source} must sit next to index.html`);
   assert.match(html, /<title>[^<]+<\/title>/, 'index.html should carry a page title');
 });
 
