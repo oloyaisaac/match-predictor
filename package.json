@@ -1,0 +1,23 @@
+{
+  "name": "match-predictor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Football match prediction calculator: a Poisson scoreline model with Bayesian shrinkage and an opponent-adjusted defensive index, in a single dependency-free HTML file.",
+  "type": "commonjs",
+  "license": "MIT",
+  "keywords": [
+    "football",
+    "soccer",
+    "poisson",
+    "match-prediction",
+    "xg",
+    "sofascore",
+    "zero-dependency"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

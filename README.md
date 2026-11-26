@@ -189,7 +189,43 @@ Just open `index.html` in any browser — no installation, no internet needed fo
 Saving predictions is the one part that needs the deployed site: the save API and the database are not
 reachable from a `file://` page, so the button explains that instead of failing silently.
 
-Or use it online via GitHub Pages (if enabled): `https://oloyaisaac.github.io/match-predictor/`
+The file is also ready to deploy to GitHub Pages — Settings → Pages → Deploy from
+branch `main` serves it at `https://oloyaisaac.github.io/match-predictor/`.
+
+Pages is **not enabled on this repository at the moment** (GitHub reports
+`has_pages: false`; a successful deployment ran on 18 October, but nothing serves
+today). While the repository is private, Pages from a private repository also
+requires a paid plan, so the URL only goes live once Pages is enabled — and, for a
+private repository, once the plan allows it.
+
+## 🧪 Tests
+
+The model ships with a test suite that loads `index.html` into a Node `vm` context
+with a stub DOM and asserts on the numbers the page actually renders — no browser,
+no test framework, no dependencies:
+
+```bash
+npm test          # or: node --test
+```
+
+There are 9 tests: the default prediction sums to 100%, invalid inputs hide the
+results and recover, the scoreline tails are included, team names are escaped,
+negative goals-prevented values still produce valid bars, the defensive index
+responds in both directions and equals 1.00 at league-average inputs, and goals
+prevented accepts its full −50–50 range. Two further tests guard the promises in
+this README: that `index.html` references no external resource, and that it keeps
+a single inline `<script>` (the form the harness can evaluate).
+
+Run bare `node --test`, or name a file. Node does not accept a directory argument
+(`node --test tests/` fails), which is why the bare form is what CI and
+`npm test` use.
+
+CI runs the suite on Node 20 and 22 for every push and pull request
+(`.github/workflows/test.yml`).
+
+## 📄 License
+
+MIT — see [`LICENSE`](LICENSE).
 
 ## ⚠️ Disclaimer
 
