@@ -94,3 +94,23 @@ test('picks break exact ties predictably', () => {
   assert.equal(picks.goals, 'over25');
   assert.equal(picks.btts, true);
 });
+
+test('groupHistory compares stored percentages without re-rounding them', () => {
+  const rows = [
+    row(1, { over25: 80.5 }, 2, 1),
+    row(2, { over25: 80.5 }, 0, 0),
+    row(3, { over25: 80.4 }, 1, 1)
+  ];
+  const exact = Predictions.groupHistory(rows, { over25: 80.5 }, 3).find(m => m.key === 'over25');
+  assert.equal(exact.value, 80.5);
+  assert.equal(exact.total, 2);
+  assert.equal(exact.hits, 1);
+  // The same numbers arriving as fractions must land on the same bucket.
+  const fromFractions = Predictions.history(rows, { over25: 0.805 }, 3).find(m => m.key === 'over25');
+  assert.deepEqual(
+    { value: fromFractions.value, total: fromFractions.total, hits: fromFractions.hits },
+    { value: exact.value, total: exact.total, hits: exact.hits }
+  );
+  const missing = Predictions.groupHistory(rows, {}, 3).find(m => m.key === 'over25');
+  assert.equal(missing.total, 0, 'a missing percentage matches nothing');
+});

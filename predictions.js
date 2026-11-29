@@ -59,13 +59,13 @@ function probabilityOf(row, key) {
   return Number.isFinite(Number(value)) ? Number(value) : null;
 }
 
-// For every market: the settled predictions whose stored percentage equals the percentage
-// this match shows right now. `current` holds the model's probabilities for this match.
-function history(rows, current, minimum) {
+// For every market: the settled predictions whose stored percentage equals the given
+// percentage. `percentages` is already in percent (80.5), as stored for a saved match.
+function groupHistory(rows, percentages, minimum) {
   const min = Number.isInteger(minimum) && minimum > 0 ? minimum : 3;
   const settled = (rows || []).filter(isSettled);
   return MARKETS.map(market => {
-    const value = percent1(current[market.key]);
+    const value = Number(percentages ? percentages[market.key] : NaN);
     const matches = settled
       .filter(row => probabilityOf(row, market.key) === value)
       .map(row => ({
@@ -96,6 +96,13 @@ function history(rows, current, minimum) {
       rate: matches.length ? hitCount / matches.length : null
     };
   });
+}
+
+// Same thing for a prediction being calculated right now, whose probabilities are fractions.
+function history(rows, current, minimum) {
+  const percentages = {};
+  for (const market of MARKETS) percentages[market.key] = percent1(current ? current[market.key] : NaN);
+  return groupHistory(rows, percentages, minimum);
 }
 
 // The model's own pick in each market group, as the page presents them.
@@ -131,6 +138,6 @@ function summary(rows) {
   };
 }
 
-const api = { MARKETS, percent1, isSettled, settles, hits, history, picks, summary };
+const api = { MARKETS, percent1, isSettled, settles, hits, groupHistory, history, picks, summary };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictions = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
