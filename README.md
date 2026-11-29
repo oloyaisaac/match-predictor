@@ -127,6 +127,22 @@ If Over 2.5 has been at 80.5% four times and only two came in, that is worth kno
 today's 80.5%. It is your own record, not a calibration curve: exact matching is strict (a 0.1-point
 difference is a different bucket) and a handful of matches proves very little.
 
+### Opening a saved prediction
+
+Under each match in the saved table is **“▸ Inputs, prediction & history”**. It opens the full record:
+
+- **📝 The inputs that produced it** — each team's xG, xGOT, xA, goals prevented and duels won, the five
+  league averages and the matches sampled, laid out side by side so you can see exactly what went in.
+- **📊 What it predicted** — both expected-goal values and all nine percentages, each marked ✓ or ✗ against
+  the real score once you have entered it.
+- **🔁 What these same percentages had done before this match** — only matches saved *before* it are counted,
+  so this is the record exactly as it stood when the prediction was made, not one that later results have
+  rewritten. Each row shows the chips (team names, score, ✓/✗) and, from three matches, the hit rate.
+
+Clicking any result chip in the top panel opens the saved prediction it describes, so you can jump from
+"Over 2.5 was 80.5% and lost" to the inputs behind that match. Scores typed into an unsettled row are kept
+if you open another row while deciding.
+
 ### What went right and what went wrong
 
 Type the real score into the saved table and the model's pick in each group — 1X2 winner, over/under 2.5,

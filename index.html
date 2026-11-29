@@ -106,6 +106,25 @@
   .score-entry input{width:48px; padding:4px 6px; text-align:center;}
   .saved-summary{margin-top:6px; font-size:.82rem;}
   .saved-card{margin-top:18px;}
+  button.link{background:none; border:0; padding:0; margin-top:3px; color:var(--blue); font-size:.72rem; cursor:pointer; text-align:left;}
+  button.link:hover{text-decoration:underline;}
+  tr.detail > td{background:rgba(88,166,255,.06); text-align:left; padding:14px;}
+  .detail-grid{display:grid; grid-template-columns:1fr 1fr; gap:18px;}
+  @media(max-width:800px){.detail-grid{grid-template-columns:1fr;}}
+  .detail-grid section.wide{grid-column:1/-1;}
+  .detail-grid h3{font-size:.85rem; margin-bottom:8px;}
+  table.detail-inputs{border-collapse:collapse; width:100%; font-size:.75rem;}
+  table.detail-inputs th, table.detail-inputs td{border:1px solid var(--border); padding:5px 8px; text-align:center;}
+  table.detail-inputs th{background:var(--panel2); color:var(--muted); font-weight:600;}
+  table.detail-inputs td.name, table.detail-inputs th.name{text-align:left; color:var(--muted);}
+  .detail-goals{font-size:1rem; font-weight:600; margin-bottom:10px;}
+  .mkt-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:6px;}
+  @media(max-width:600px){.mkt-grid{grid-template-columns:repeat(2,1fr);}}
+  .mkt{display:block; background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:6px 8px; font-size:.75rem;}
+  .mkt b{color:var(--blue);}
+  .mkt .mini{display:block;}
+  .res-chip[data-open-id]{cursor:pointer;}
+  .res-chip[data-open-id]:hover{border-color:var(--blue);}
   table.history td.results{text-align:left; min-width:280px;}
   .res-chip{display:inline-block; background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:3px 8px; margin:2px 4px 2px 0; font-size:.72rem; white-space:nowrap;}
   .res-chip.hit{border-color:#2e8b57;}
@@ -508,10 +527,13 @@ const state = {
   configured: null,
   configMessage: '',
   loadError: '',
-  busy: false
+  busy: false,
+  open: new Set(),      // saved rows whose detail panel is open
+  draft: {}             // scores typed but not saved yet, kept across re-renders
 };
 
 const MINIMUM_HISTORY = 3;
+const HISTORY_CHIPS = 4;
 
 function newToken(){
   const bytes = new Uint8Array(16);
@@ -581,14 +603,129 @@ function marksCell(row){
 function actionsCell(row){
   if(!row.mine) return '<span class="mini" title="Saved from another browser or device">—</span>';
   if(row.homeScore === null){
+    const draft = state.draft[row.id] || {};
     return `<div class="score-entry">
-      <input type="number" min="0" max="99" step="1" id="score_h_${row.id}" aria-label="Home goals" placeholder="H">
+      <input type="number" min="0" max="99" step="1" id="score_h_${row.id}" aria-label="Home goals" placeholder="H" value="${escapeHTML(draft.h || '')}">
       <span>–</span>
-      <input type="number" min="0" max="99" step="1" id="score_a_${row.id}" aria-label="Away goals" placeholder="A">
+      <input type="number" min="0" max="99" step="1" id="score_a_${row.id}" aria-label="Away goals" placeholder="A" value="${escapeHTML(draft.a || '')}">
       <button type="button" class="small" data-action="settle" data-id="${row.id}">Save result</button>
     </div>`;
   }
   return `<button type="button" class="small danger" data-action="delete" data-id="${row.id}">Delete</button>`;
+}
+
+// Scores typed into an unsettled row survive opening another row's details.
+function captureDrafts(){
+  if(!document.querySelectorAll) return;
+  for(const input of document.querySelectorAll('#saved_body input[id^="score_"]')){
+    const match = /^score_([ha])_(\d+)$/.exec(input.id);
+    if(!match) continue;
+    const entry = state.draft[match[2]] || (state.draft[match[2]] = {});
+    entry[match[1]] = input.value;
+  }
+}
+
+const INPUT_STATS = [
+  ['xg', 'xG', 2], ['xgot', 'xGOT', 2], ['xa', 'xA', 2], ['gp', 'Goals prevented', 2], ['dw', 'Duels won', 1]
+];
+const SHORT_LABEL = { home: '1', draw: 'X', away: '2', homeOrDraw: '1X', awayOrDraw: 'X2', noDraw: '12', over25: 'O2.5', under25: 'U2.5', btts: 'BTTS' };
+
+// Everything that produced one saved prediction: the inputs, the numbers it produced and
+// what the same percentages had done in matches saved before it.
+function detailInputs(row){
+  const inputs = row.inputs || {};
+  const team = (side, key, digits) => {
+    const value = Number(inputs[`${side}_${key}`]);
+    return Number.isFinite(value) ? value.toFixed(digits) : '—';
+  };
+  const league = (key, digits) => {
+    const value = Number(inputs[`lg_${key}`]);
+    return Number.isFinite(value) ? value.toFixed(digits) : '—';
+  };
+  const lines = INPUT_STATS.map(([key, label, digits]) =>
+    `<tr><td class="name">${label}</td><td>${team('h', key, digits)}</td><td>${team('a', key, digits)}</td><td>${league(key, digits)}</td></tr>`).join('');
+  const sampled = Number(inputs.lg_n);
+  return `<table class="detail-inputs">
+      <thead><tr><th class="name">Input</th><th>${escapeHTML(row.homeTeam)}</th><th>${escapeHTML(row.awayTeam)}</th><th>League avg</th></tr></thead>
+      <tbody>${lines}</tbody>
+      <tfoot><tr><td class="name">Matches sampled</td><td colspan="3">${Number.isFinite(sampled) ? sampled : '—'}</td></tr></tfoot>
+    </table>`;
+}
+
+function detailPrediction(row){
+  const markets = Predictions.MARKETS.map(market => {
+    const value = Number(row.probabilities[market.key]);
+    let mark = '';
+    if(row.homeScore !== null){
+      const won = Predictions.settles(market.key, row.homeScore, row.awayScore);
+      mark = ` <span class="${won ? 'hit' : 'miss'}">${won ? '✓' : '✗'}</span>`;
+    }
+    return `<span class="mkt"><b>${SHORT_LABEL[market.key]}</b> ${value.toFixed(1)}%${mark}<span class="mini">${escapeHTML(market.label)}</span></span>`;
+  }).join('');
+  const result = row.homeScore === null
+    ? '<span class="mini">The real score has not been entered yet, so none of these is scored.</span>'
+    : `<b>Real score ${row.homeScore}–${row.awayScore}</b> <span class="mini">· every market above is marked against it</span>`;
+  return `<div class="detail-goals">⚽ ${Number(row.expectedHome).toFixed(2)} – ${Number(row.expectedAway).toFixed(2)} expected goals</div>
+    <div class="mkt-grid">${markets}</div>
+    <div style="margin-top:8px;">${result}</div>
+    <p class="mini" style="margin-top:8px;">Saved ${escapeHTML(formatDate(row.createdAt))}${row.matchDate ? ` · match on ${escapeHTML(formatDate(row.matchDate))}` : ''}${row.league ? ` · ${escapeHTML(row.league)}` : ''}.</p>`;
+}
+
+function detailHistory(row){
+  const earlier = state.rows.filter(other => Number(other.id) < Number(row.id));
+  const rows = Predictions.groupHistory(earlier, row.probabilities, MINIMUM_HISTORY);
+  const seen = rows.filter(entry => entry.total);
+  if(!seen.length){
+    return '<p class="mini">No match saved before this one had these percentages, so it had nothing to compare with at the time.</p>';
+  }
+  const body = seen.map(entry => {
+    const chips = entry.matches.slice(0, HISTORY_CHIPS).map(resultChip).join(' ');
+    const rest = entry.matches.slice(HISTORY_CHIPS);
+    const more = rest.length ? `<details class="more"><summary>+${rest.length} earlier</summary>${rest.map(resultChip).join(' ')}</details>` : '';
+    const rate = entry.enough ? `<b>${Math.round(entry.rate*100)}%</b>` : `<span class="mini">need ${entry.minimum}</span>`;
+    return `<tr><td class="name">${escapeHTML(entry.label)}<div class="mini">this match ${entry.value.toFixed(1)}%</div></td>`
+      + `<td>${entry.total}</td><td class="hit">${entry.hits}</td><td class="miss">${entry.misses}</td><td>${rate}</td>`
+      + `<td class="name results">${chips}${more}</td></tr>`;
+  }).join('');
+  return `<div style="overflow-x:auto;"><table class="history">
+      <thead><tr><th class="name">Market · this match</th><th>Seen</th><th>Hit</th><th>Missed</th><th>Rate</th><th class="name">What happened in those matches</th></tr></thead>
+      <tbody>${body}</tbody>
+    </table></div>`;
+}
+
+function detailMarkup(row){
+  return `<tr class="detail" id="detail_row_${row.id}"><td colspan="8">
+      <div class="detail-grid">
+        <section>
+          <h3>📝 Inputs that produced this prediction</h3>
+          ${detailInputs(row)}
+        </section>
+        <section>
+          <h3>📊 What it predicted${row.homeScore === null ? '' : ' — and what happened'}</h3>
+          ${detailPrediction(row)}
+        </section>
+        <section class="wide">
+          <h3>🔁 What these same percentages had done before this match</h3>
+          <p class="mini" style="margin-top:0;">Only matches saved before this one are counted, so this is exactly what the record said when the prediction was made.</p>
+          ${detailHistory(row)}
+        </section>
+      </div>
+    </td></tr>`;
+}
+
+function openSavedDetail(id){
+  captureDrafts();
+  state.open.add(Number(id));
+  renderSaved();
+  const target = document.getElementById('detail_row_' + id);
+  if(target && target.scrollIntoView) target.scrollIntoView({ block: 'center' });
+}
+
+function toggleDetail(id){
+  captureDrafts();
+  if(state.open.has(Number(id))) state.open.delete(Number(id));
+  else state.open.add(Number(id));
+  renderSaved();
 }
 
 function renderSaved(){
@@ -621,26 +758,29 @@ function renderSaved(){
     return;
   }
 
-  body.innerHTML = state.rows.map(row => `<tr>
-    <td class="nowrap">${escapeHTML(formatDate(row.matchDate || row.createdAt))}</td>
-    <td><b>${escapeHTML(row.homeTeam)}</b> vs <b>${escapeHTML(row.awayTeam)}</b>${row.league ? `<div class="mini">${escapeHTML(row.league)}</div>` : ''}</td>
-    <td>${marketCell(row)}</td>
-    <td class="nowrap"><div class="mini">O2.5 ${Number(row.probabilities.over25).toFixed(1)}% · U2.5 ${Number(row.probabilities.under25).toFixed(1)}%</div></td>
-    <td class="nowrap"><div class="mini">${Number(row.probabilities.btts).toFixed(1)}%</div></td>
-    <td class="nowrap">${scoreCell(row)}</td>
-    <td>${marksCell(row)}</td>
-    <td>${actionsCell(row)}</td>
-  </tr>`).join('');
+  body.innerHTML = state.rows.map(row => {
+    const open = state.open.has(Number(row.id));
+    const summaryRow = `<tr class="${open ? 'open' : ''}">
+      <td class="nowrap">${escapeHTML(formatDate(row.matchDate || row.createdAt))}</td>
+      <td><b>${escapeHTML(row.homeTeam)}</b> vs <b>${escapeHTML(row.awayTeam)}</b>${row.league ? `<div class="mini">${escapeHTML(row.league)}</div>` : ''}
+        <div><button type="button" class="link" data-action="detail" data-id="${row.id}" aria-expanded="${open}">${open ? '▾ Hide inputs &amp; history' : '▸ Inputs, prediction &amp; history'}</button></div></td>
+      <td>${marketCell(row)}</td>
+      <td class="nowrap"><div class="mini">O2.5 ${Number(row.probabilities.over25).toFixed(1)}% · U2.5 ${Number(row.probabilities.under25).toFixed(1)}%</div></td>
+      <td class="nowrap"><div class="mini">${Number(row.probabilities.btts).toFixed(1)}%</div></td>
+      <td class="nowrap">${scoreCell(row)}</td>
+      <td>${marksCell(row)}</td>
+      <td>${actionsCell(row)}</td>
+    </tr>`;
+    return summaryRow + (open ? detailMarkup(row) : '');
+  }).join('');
 }
 
 // The heart of the feature: for each percentage above, the saved matches that had exactly
 // that percentage, with the real result and whether the market came in.
-const HISTORY_CHIPS = 4;
-
 function resultChip(match){
   const when = match.matchDate ? formatDate(match.matchDate) : '';
   const mark = match.hit ? '<span class="hit">✓</span>' : '<span class="miss">✗</span>';
-  return `<span class="res-chip ${match.hit ? 'hit' : 'miss'}"><b>${escapeHTML(match.homeTeam)} ${match.homeScore}–${match.awayScore} ${escapeHTML(match.awayTeam)}</b> ${mark}`
+  return `<span class="res-chip ${match.hit ? 'hit' : 'miss'}" data-open-id="${match.id}" title="Open this saved prediction"><b>${escapeHTML(match.homeTeam)} ${match.homeScore}–${match.awayScore} ${escapeHTML(match.awayTeam)}</b> ${mark}`
     + (when ? `<span class="mini"> · ${escapeHTML(when)}</span>` : '') + '</span>';
 }
 
@@ -809,11 +949,19 @@ function initSavedPredictions(){
   state.token = deviceToken();
   document.getElementById('save_btn').addEventListener('click', savePrediction);
   document.getElementById('saved_body').addEventListener('click', event => {
+    const chip = event.target.closest('[data-open-id]');
+    if(chip){ openSavedDetail(chip.dataset.openId); return; }
     const button = event.target.closest('button[data-action]');
     if(!button) return;
     const id = Number(button.dataset.id);
+    if(button.dataset.action === 'detail') toggleDetail(id);
     if(button.dataset.action === 'settle') recordResult(id);
     if(button.dataset.action === 'delete') deletePrediction(id);
+  });
+  const historyBody = document.getElementById('history_body');
+  if(historyBody) historyBody.addEventListener('click', event => {
+    const chip = event.target.closest('[data-open-id]');
+    if(chip) openSavedDetail(chip.dataset.openId);
   });
   loadPredictions();
 }
