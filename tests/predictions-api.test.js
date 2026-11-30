@@ -231,3 +231,57 @@ test('a database failure is reported without leaking configuration', async () =>
   assert.equal(down.code, 502);
   assert.match(down.body.error, /could not be reached/i);
 });
+
+test('the saved history corrects the model, and what is stored carries the correction', async () => {
+  const { db, handler } = setup();
+  // Forty settled rows that all said 70% Over 2.5 and all finished 1-0 — a market that has
+  // been saying more than it delivers, which the model is supposed to notice by itself.
+  for (let i = 0; i < 40; i++) {
+    db.rows.push({
+      id: 100 + i, created_at: new Date(NOW - 100000 * (i + 1)).toISOString(), updated_at: null,
+      home_team: 'H' + i, away_team: 'A' + i, match_date: '2026-11-01', league: 'L',
+      inputs: INPUTS, expected_home: 1.5, expected_away: 1.2,
+      p_home: 50, p_draw: 25, p_away: 25, p_1x: 75, p_x2: 50, p_12: 75,
+      p_over25: 70, p_under25: 30, p_btts: 70,
+      home_score: 1, away_score: 0, settled_at: new Date(NOW).toISOString(),
+      owner_hash: 'owner-' + i, fingerprint: 'fp-' + i
+    });
+  }
+
+  const read = await send(handler, { method: 'GET' });
+  assert.equal(read.code, 200);
+  assert.equal(read.body.calibration.settled, 40, 'the page gets the correction with the list');
+  assert.ok(read.body.calibration.groups.goals.delta < 0, 'over 2.5 is being talked down');
+
+  const raw = Predictor.compute(INPUTS);
+  const calibration = Predictions.fitCalibration(db.rows);
+  const expected = Predictions.calibrated(raw.probabilities, calibration);
+  const res = await send(handler, {
+    method: 'POST',
+    body: saveBody({ homeTeam: 'Newly', awayTeam: 'Saved', matchDate: '2026-11-27' })
+  });
+  assert.equal(res.code, 201);
+  const stored = db.rows.find(row => row.home_team === 'Newly');
+  assert.equal(stored.p_over25, Predictions.percent1(expected.over25), 'the stored price is the corrected one');
+  assert.ok(stored.p_over25 < Predictions.percent1(raw.probabilities.over25), 'and it is lower than the raw model');
+  assert.ok(Math.abs(stored.p_over25 + stored.p_under25 - 100) <= 0.1, 'over and under still add to 100%');
+  assert.equal(stored.p_btts, Predictions.percent1(expected.btts));
+});
+
+test('a broken calibration read never blocks a save', async () => {
+  api._reset();
+  const db = fakeDatabase();
+  const handler = api.createHandler({
+    env: ENV,
+    now: () => NOW,
+    // The database answers everything except the calibration query.
+    fetcher: async (url, options) => {
+      if (String(url).includes('home_score=not.is.null')) throw new Error('network down');
+      return db.fetch(url, options);
+    }
+  });
+  const raw = Predictor.compute(INPUTS);
+  const res = await send(handler, { method: 'POST', body: saveBody() });
+  assert.equal(res.code, 201, 'the save still goes through');
+  assert.equal(db.rows[0].p_over25, Predictions.percent1(raw.probabilities.over25), 'stored uncorrected');
+});

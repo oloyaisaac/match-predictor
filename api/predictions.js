@@ -220,8 +220,8 @@ function toPublic(row, ownerHash) {
   };
 }
 
-function storedRow({ home, away, matchDate, league, inputs, model, ownerHash }) {
-  const p = model.probabilities;
+function storedRow({ home, away, matchDate, league, inputs, model, ownerHash, probabilities }) {
+  const p = probabilities || model.probabilities;
   const row = {
     home_team: home,
     away_team: away,
@@ -247,6 +247,16 @@ function send(res, status, body) {
   return res.status(status).json(body);
 }
 
+// The model calibrates itself against every settled prediction already in the table. Both the
+// page and this handler fit from the same rows, so what a visitor sees and what gets stored
+// stay in step; a failure here must never block a save, so it falls back to no correction.
+const CALIBRATION_LIMIT = 500;
+
+async function calibrationFor(ctx, cfg) {
+  const rows = await rest(ctx, cfg, `${TABLE}?select=*&home_score=not.is.null&order=created_at.desc&limit=${CALIBRATION_LIMIT}`);
+  return Predictions.fitCalibration(Array.isArray(rows) ? rows : []);
+}
+
 function createHandler({ env = process.env, fetcher, now = Date.now } = {}) {
   return async function handler(req, res) {
     try {
@@ -264,9 +274,12 @@ function createHandler({ env = process.env, fetcher, now = Date.now } = {}) {
         const limit = Number.isInteger(requested) ? Math.min(Math.max(requested, 1), LIST_MAX) : LIST_DEFAULT;
         const rows = await rest(ctx, cfg, `${TABLE}?select=*&order=created_at.desc&limit=${limit}`);
         const token = optionalToken(header(req, 'x-device-token'));
+        let calibration = null;
+        try { calibration = await calibrationFor(ctx, cfg); } catch { calibration = null; }
         return send(res, 200, {
           configured: true,
           minimum: 3,
+          calibration,
           predictions: (Array.isArray(rows) ? rows : []).map(row => toPublic(row, token ? hash(token) : null))
         });
       }
@@ -292,7 +305,10 @@ function createHandler({ env = process.env, fetcher, now = Date.now } = {}) {
         if (model.error) throw new HttpError(400, model.error);
 
         const ownerHash = hash(token);
-        const row = storedRow({ home, away, matchDate, league, inputs, model, ownerHash });
+        let calibration = null;
+        try { calibration = await calibrationFor(ctx, cfg); } catch { calibration = null; }
+        const probabilities = Predictions.calibrated(model.probabilities, calibration);
+        const row = storedRow({ home, away, matchDate, league, inputs, model, ownerHash, probabilities });
 
         // Saving the same match twice updates the existing row instead of adding a duplicate.
         const existing = await rest(ctx, cfg, `${TABLE}?select=id&owner_hash=eq.${ownerHash}&fingerprint=eq.${row.fingerprint}&limit=1`);
@@ -351,5 +367,6 @@ const handler = createHandler();
 module.exports = handler;
 Object.assign(module.exports, {
   TABLE, CONFIG_HELP, createHandler, readConfig, cleanName, cleanDate, cleanOptionalText,
-  readInputs, toPublic, storedRow, fingerprint, textProblem, _reset() { rateHits = new Map(); }
+  readInputs, toPublic, storedRow, fingerprint, textProblem, calibrationFor,
+  _reset() { rateHits = new Map(); }
 });

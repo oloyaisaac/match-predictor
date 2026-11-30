@@ -19,20 +19,27 @@ any probability is calculated, so a 5–6 match hot streak against weak teams ca
 
 ## 🏟️ Home advantage
 
-Automatic — you don't enter anything. The home team gets the standard **+12%** scoring
-boost that decades of football history show home teams enjoy.
+Automatic — you don't enter anything. **Home ×1.14, away ×0.86**, from the measured split of
+~240,000 matches: home sides average 1.50 goals and away sides 1.14 against a per-team average
+of 1.32. The two factors average to exactly 1, so a league of average teams still scores
+exactly the league total you typed in — the old ×1.12/×0.95 pair quietly added 3.5% to every
+match, which is why Over 2.5 and BTTS used to run hot.
 
 ## 🧠 How the model thinks (plain words)
 
 1. **Shrink the sample** — every entered stat is pulled toward the league average, because
    5–6 matches of xG is a noisy sample (xG only stabilises after ~20 matches).
-2. **Attack** — the shrunk xG, xGOT and xA together estimate how many goals a team *should* score.
-3. **Opponent's defense** — each team's shrunk Goals prevented and Duels won form a defensive
-   index (1.00 = league average); the opponent's attack is divided by that index. A 1.20 defense
-   cuts expected scoring by ~17%, a 0.80 defense inflates it by 25%.
+2. **Attack** — shrunk xG (55%), xGOT (25%) and xA (20%) estimate how many goals a team *should*
+   score, scaled so an average attack reproduces the league average it is judged against.
+3. **Opponent's defense** — each team's shrunk Goals prevented forms a defensive index
+   (1.00 = league average); the opponent's attack is divided by that index. It is deliberately
+   weak: at most ±15%, because that is all the signal the saved history shows in it.
 4. **Home advantage** — applied automatically.
-5. **Poisson math** — the expected-goal numbers are converted into the probability of
-   every possible scoreline, which add up to the win/draw/loss percentages.
+5. **Poisson math with the low-score correction** — the expected-goal numbers become the
+   probability of every scoreline. The four low scores are nudged by the Dixon–Coles correction,
+   because independent Poisson under-prices 0-0 and 1-1 by 1–3 points, and the matrix is
+   renormalised. Every market is then read off that one matrix.
+6. **The model corrects itself** — see *"The model's record card"* below.
 
 ## 🎯 Opponent adjustment & Bayesian shrinkage
 
@@ -53,18 +60,19 @@ shrunk = (n × raw + k × league_average) ÷ (n + k)
   sample size must be a whole number between 1 and 38. Invalid or blank inputs show an error instead of a prediction.
 
 **Defensive index** — the shrunk Goals prevented and Duels won are compared with their
-league averages using signed deviations. A smooth bound limits extreme inputs without the
-old hard cutoff that made the index stick at 0.60 (or 1.60). An index of 1.00 still
-represents league-average inputs. The formula is a heuristic, not a calibrated model:
+league averages using signed deviations. Goals prevented carries the signal; Duels won is a
+possession/volume stat that showed **no** relationship with goals conceded in the saved
+history (correlation −0.07 for goals prevented, +0.10 for duels), so it only nudges the
+index now:
 
 ```
 gp_deviation = asinh((shrunk_GP − avg_GP) ÷ max(avg_GP, 1))
-duel_deviation = asinh((shrunk_duels − avg_duels) ÷ avg_duels)
-def_index = 1 + 0.4 × tanh((gp_deviation + duel_deviation) ÷ 2)
+duel_deviation = asinh((shrunk_duels − avg_duels) ÷ max(avg_duels, 1))
+def_index = 1 + 0.15 × tanh(0.85 × gp_deviation + 0.15 × duel_deviation)
 ```
 
-The index stays between 0.60 and 1.40 and responds gradually to changes in either defensive
-input. Very small changes can still be hidden by rounding; the index is shown to four decimal
+The index stays between 0.85 and 1.15: strong enough to matter, small enough that a noisy
+goalkeeper stat cannot rewrite a prediction. Very small changes can still be hidden by rounding; the index is shown to four decimal
 places. Attacking inputs don't change the defensive index. Stats and league averages must
 use comparable units (for example, both per match).
 
@@ -149,6 +157,37 @@ Type the real score into the saved table and the model's pick in each group — 
 both teams to score — is marked ✓ or ✗. The line above the table totals it, for example:
 "12 settled of 19 saved · 1X2 winner right 7/12 (58%) · Over/Under 2.5 right 8/12 (67%) · Both teams to score
 right 6/12 (50%)". Unsettled rows are listed but never counted.
+
+### The model's record card
+
+Under the saved list, **“📋 The model's own record card”** scores the model against every
+settled prediction in the table: for each of the nine markets it shows how many matches were
+saved, the average percentage it said, the percentage that actually happened, and the gap.
+
+That card is not decoration — the saved history feeds back into the numbers above it:
+
+- **One correction per free-standing market** (Over/Under 2.5 and BTTS). Each is a single
+  logit intercept, fitted so the average stated probability equals the share that came in. The
+  model says 62% and 55% happens → the price comes down; it says 40% and 48% happens → it goes up.
+- **Damped and capped**: the fitted shift is multiplied by `n ÷ (n + 200)` and clamped to ±0.6
+  in logit space (about ±10 points at 50%). Ninety-four settled matches give a third of the
+  raw correction — enough to remove the bias, never enough to blow up on a lucky streak.
+- **Thirty settled matches** are needed before a market is touched at all; below that nothing moves.
+- **The 1X2 group is never calibrated.** Home, draw and away must add to 100% and exactly one of
+  them happens, so the three cannot be biased as a group — only *tilted*, which is the job of the
+  home/away factors. 1X, X2 and 12 are derived from those three, so they stay consistent by
+  construction.
+- **The page and the API fit from the same rows**, so what a visitor sees is exactly what gets
+  stored — a saved row can never disagree with the screen it came from.
+
+What this changed, measured on the 94 settled matches that existed when it was built:
+
+| | Before | After |
+|---|---|---|
+| Goals per match (predicted vs actual 3.11) | 3.29 | 3.08 |
+| BTTS: said vs happened | 61.9% vs 55.3% | 59.4% vs 55.3%, corrected to ~58% |
+| Over 2.5: said vs happened | 62.7% vs 60.6% | 58.6% vs 60.6%, corrected to ~59.3% |
+| Draw, average over those matches | 22.1% | 24.8% (real leagues sit at 25–27%) |
 
 ### Who can do what
 

@@ -114,3 +114,58 @@ test('groupHistory compares stored percentages without re-rounding them', () => 
   const missing = Predictions.groupHistory(rows, {}, 3).find(m => m.key === 'over25');
   assert.equal(missing.total, 0, 'a missing percentage matches nothing');
 });
+
+// A settled row that carries everything the model needs, settled at 1-0 (Under 2.5, no BTTS).
+const settled = (id, probabilities) => ({ ...row(id, probabilities, 1, 0) });
+
+test('calibration notices a market that says more than it delivers, and damps the fix', () => {
+  const rows = [];
+  for (let i = 1; i <= 60; i++) rows.push(settled(i, { over25: 70, under25: 30, btts: 70 }));
+  const calibration = Predictions.fitCalibration(rows);
+  const goals = calibration.groups.goals;
+  assert.equal(goals.n, 60);
+  assert.ok(Math.abs(goals.said - 0.7) < 1e-9);
+  assert.equal(goals.did, 0, 'not one of them went over 2.5');
+  assert.ok(goals.delta < 0, 'the correction lowers the price');
+  // Damped and capped: the raw gap is 70 points, the applied correction is nowhere near it.
+  assert.equal(goals.delta, -Predictions.CALIBRATION_MAX, 'clamped at the ceiling');
+  assert.ok(Predictions.deltaPoints(goals.delta) > -15, `${Predictions.deltaPoints(goals.delta).toFixed(1)} points at 50%`);
+
+  const fixed = Predictions.calibrated({ over25: 0.7, under25: 0.3, btts: 0.7, home: 0.5, draw: 0.25, away: 0.25 }, calibration);
+  assert.ok(fixed.over25 < 0.7, 'over 2.5 comes down');
+  assert.ok(fixed.btts < 0.7, 'btts comes down');
+  assert.ok(Math.abs(fixed.over25 + fixed.under25 - 1) < 1e-12, 'over and under still add to 100%');
+  assert.equal(fixed.home, 0.5, 'the 1X2 group is left alone: it cannot be biased as a set');
+});
+
+test('a short history is left alone, and a well-priced market keeps its price', () => {
+  const few = Array.from({ length: 10 }, (_, i) => settled(i + 1, { over25: 70 }));
+  const small = Predictions.fitCalibration(few);
+  assert.equal(small.groups.goals.delta, 0, 'no correction before the minimum sample');
+  assert.equal(small.settled, 10);
+
+  const honest = [];
+  for (let i = 1; i <= 100; i++) honest.push(settled(i, { over25: 50 }));
+  const balanced = Predictions.fitCalibration(honest.concat(honest.map((r, i) => ({ ...r, id: 1000 + i, homeScore: 3, awayScore: 2 }))));
+  assert.ok(Math.abs(balanced.groups.goals.delta) < 0.01, `delta ${balanced.groups.goals.delta}`);
+
+  const empty = Predictions.fitCalibration([]);
+  assert.equal(empty.settled, 0);
+  assert.equal(empty.groups.goals.delta, 0);
+  assert.equal(Predictions.calibrated({ over25: 0.6, btts: 0.4 }, empty).over25, 0.6, 'no calibration is a no-op');
+});
+
+test('the calibration reads raw database rows as well as the rows the page receives', () => {
+  const raw = [
+    { p_over25: 70, p_under25: 30, p_btts: 70, home_score: 1, away_score: 0 },
+    { p_over25: 70, p_under25: 30, p_btts: 70, home_score: 2, away_score: 0 }
+  ];
+  assert.equal(Predictions.fractionOf(raw[0], 'over25'), 0.7, 'stored percentages are read as fractions');
+  assert.equal(Predictions.fractionOf({ probabilities: { over25: 0.7 } }, 'over25'), 0.7, 'live fractions stay fractions');
+  const card = Predictions.reportCard(raw);
+  const goals = card.find(row => row.key === 'over25');
+  assert.equal(goals.n, 2);
+  assert.equal(goals.said, 0.7);
+  assert.equal(goals.did, 0);
+  assert.ok(Math.abs(goals.gap + 0.7) < 1e-9);
+});
