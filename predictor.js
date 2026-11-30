@@ -8,10 +8,21 @@
 //
 // The model is explained in README.md and in the "How the model thinks" panel on the page.
 
-const HOME_BOOST = 1.12;   // home teams score ~12% more (historical average)
-const AWAY_DROP = 0.95;    // away teams score ~5% less
+// Home advantage, measured rather than guessed: across ~240,000 matches home sides average
+// 1.50 goals and away sides 1.14 against a per-team average of 1.32, so ~1.14x and ~0.86x.
+// The two factors average to exactly 1, so a league of average teams still scores the league
+// total that was typed in — the old 1.12/0.95 pair inflated every match by 3.5%.
+const HOME_BOOST = 1.14;
+const AWAY_DROP = 0.86;
 const SHRINK_K = 8;        // Bayesian prior weight, in "matches" (~xG stabilisation horizon)
-const DEF_RANGE = 0.4;     // smooth bounds: 0.60–1.40 around league average
+const DEF_RANGE = 0.15;    // a defence moves the opponent's rate by at most +/-15%
+const DUEL_WEIGHT = 0.15;  // duels won is a volume stat, so it barely moves the defensive index
+const XG_W = 0.55;         // attack blend: mostly xG ...
+const XGOT_W = 0.25;       // ... less xGOT, which is part finishing and part noise ...
+const XA_W = 0.20;         // ... and a little creativity
+// Dixon-Coles low-score correction. Independent Poisson under-prices 0-0 and 1-1 by 1-3
+// points, which is exactly the draw market; -0.10 is the usual European league value.
+const DC_RHO = -0.10;
 
 // Every input the model reads, with the accepted range. The page and the API both use this
 // list, so they accept and reject exactly the same numbers.
@@ -45,16 +56,29 @@ function shrink(raw, avg, n, k) { return (n * raw + k * avg) / (n + k); }
 
 // Signed deviations handle negative goals prevented without a hard cutoff.
 // asinh reduces extreme inputs; tanh smoothly limits their impact on predictions.
+//
+// Goals prevented carries the signal; duels won is a possession/volume stat that showed no
+// relationship with goals conceded in the saved history, so it only nudges the index now.
+// The whole index is deliberately weak: it moves a team's conceded rate by at most DEF_RANGE.
 function defensiveIndex(gpS, dwS, avgGp, avgDw) {
   const gpDeviation = Math.asinh((gpS - avgGp) / Math.max(avgGp, 1));
-  const duelDeviation = Math.asinh((dwS - avgDw) / avgDw);
-  return 1 + DEF_RANGE * Math.tanh((gpDeviation + duelDeviation) / 2);
+  const duelDeviation = Math.asinh((dwS - avgDw) / Math.max(avgDw, 1));
+  return 1 + DEF_RANGE * Math.tanh((1 - DUEL_WEIGHT) * gpDeviation + DUEL_WEIGHT * duelDeviation);
+}
+
+// One blend, used for both a team and the league average it is measured against, so an
+// average team scores the league average exactly instead of drifting with the blend weights.
+function attackIndex(xg, xgot, xa, leagueXA) {
+  return XG_W * xg + XGOT_W * xgot + XA_W * (xa / leagueXA) * xg;
 }
 
 // Expected goals from SHRUNK attacking stats and the OPPONENT's defensive index.
-function lambda(xg, xgot, xa, leagueXA, oppDef, isHome) {
-  // 1) attack base: mostly xG, some xGOT (finishing), a touch of xA (creativity)
-  let atk = 0.5 * xg + 0.3 * xgot + 0.2 * (xa / leagueXA) * xg;
+// league is { xg, xgot, xa } — the five league averages the visitor typed.
+function lambda(xg, xgot, xa, league, oppDef, isHome) {
+  const base = attackIndex(xg, xgot, xa, league.xa);
+  const average = attackIndex(league.xg, league.xgot, league.xa, league.xa);
+  // 1) attack base, scaled so an average attack reproduces the league average
+  let atk = average > 0 ? (league.xg * base) / average : league.xg;
   // 2) opponent adjustment: strong defense divides your attack, weak defense multiplies it
   atk *= 1 / oppDef;
   // 3) automatic home advantage
@@ -91,31 +115,51 @@ function compute(values) {
   const defA = defensiveIndex(S.a.gp, S.a.dw, avg.gp, avg.dw);
 
   // ---- 3) Expected goals from corrected inputs ----
-  const lh = lambda(S.h.xg, S.h.xgot, S.h.xa, avg.xa, defA, true);
-  const la = lambda(S.a.xg, S.a.xgot, S.a.xa, avg.xa, defH, false);
+  const league = { xg: avg.xg, xgot: avg.xgot, xa: avg.xa };
+  const lh = lambda(S.h.xg, S.h.xgot, S.h.xa, league, defA, true);
+  const la = lambda(S.a.xg, S.a.xgot, S.a.xa, league, defH, false);
 
   if (!Number.isFinite(lh) || !Number.isFinite(la) || lh > 20 || la > 20) return { error: LIMIT_MESSAGE };
 
   // Include enough of both Poisson tails for accurate win/draw/loss and top scores.
   const maxLambda = Math.max(lh, la);
   const maxGoals = Math.ceil(maxLambda + 12 * Math.sqrt(maxLambda) + 20);
-  let pH = 0, pD = 0, pA = 0;
-  const grid = [];
   const homePoisson = Array.from({ length: maxGoals + 1 }, (_, i) => poisson(i, lh));
-  const awayPoisson = Array.from({ length: maxGoals + 1 }, (_, i) => poisson(i, la));
+  const awayPoisson = Array.from({ length: maxGoals + 1 }, (_, j) => poisson(j, la));
+
+  // Dixon-Coles: nudge the four low scorelines, then renormalise so the matrix still sums to 1.
+  // tau > 1 makes 0-0 and 1-1 more likely than independent Poisson says, which is what real
+  // scorelines do (and what the draw market needs).
+  const tau = (i, j) => {
+    if (i === 0 && j === 0) return 1 - lh * la * DC_RHO;
+    if (i === 0 && j === 1) return 1 + lh * DC_RHO;
+    if (i === 1 && j === 0) return 1 + la * DC_RHO;
+    if (i === 1 && j === 1) return 1 - DC_RHO;
+    return 1;
+  };
+
+  const grid = [];
+  let mass = 0;
   for (let i = 0; i <= maxGoals; i++) {
     grid[i] = [];
     for (let j = 0; j <= maxGoals; j++) {
-      const p = homePoisson[i] * awayPoisson[j];
+      const p = homePoisson[i] * awayPoisson[j] * tau(i, j);
       grid[i][j] = p;
-      if (i > j) pH += p; else if (i === j) pD += p; else pA += p;
+      mass += p;
     }
   }
-  const tot = pH + pD + pA; pH /= tot; pD /= tot; pA /= tot;
-
-  const sum = lh + la;
-  const pO25 = 1 - Math.exp(-sum) * (1 + sum + sum * sum / 2);
-  const pBTTS = (1 - Math.exp(-lh)) * (1 - Math.exp(-la));
+  let pH = 0, pD = 0, pA = 0, pO25 = 0, pBTTS = 0;
+  for (let i = 0; i <= maxGoals; i++) {
+    for (let j = 0; j <= maxGoals; j++) {
+      const p = grid[i][j] / mass;
+      grid[i][j] = p;
+      if (i > j) pH += p; else if (i === j) pD += p; else pA += p;
+      if (i + j >= 3) pO25 += p;
+      if (i > 0 && j > 0) pBTTS += p;
+    }
+  }
+  // Renormalise the three-way split itself, so the bars always add up to exactly 100%.
+  const three = pH + pD + pA; pH /= three; pD /= three; pA /= three;
 
   return {
     error: '',
@@ -123,6 +167,7 @@ function compute(values) {
     lambdaAway: la,
     maxGoals,
     grid,
+    dixonColes: DC_RHO,
     probabilities: {
       home: pH, draw: pD, away: pA,
       homeOrDraw: pH + pD, awayOrDraw: pA + pD, noDraw: pH + pA,
@@ -143,8 +188,9 @@ function topScorelines(grid, count) {
 }
 
 const api = {
-  HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, FIELDS, LIMIT_MESSAGE,
-  validate, compute, topScorelines, poisson, shrink, defensiveIndex, lambda
+  HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
+  FIELDS, LIMIT_MESSAGE,
+  validate, compute, topScorelines, poisson, shrink, defensiveIndex, attackIndex, lambda
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictor = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

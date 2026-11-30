@@ -133,6 +133,13 @@
   details.more summary{font-size:.72rem; font-weight:600; color:var(--blue); list-style:none;}
   details.more summary::-webkit-details-marker{display:none;}
   details.more summary:hover{text-decoration:underline;}
+  details.report{margin-top:14px; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 14px;}
+  details.report summary{font-weight:600; font-size:.85rem; cursor:pointer;}
+  table.report{border-collapse:collapse; width:100%; font-size:.75rem; margin-top:10px;}
+  table.report th, table.report td{border:1px solid var(--border); padding:5px 8px; text-align:center;}
+  table.report th{background:var(--panel); color:var(--muted); font-weight:600;}
+  table.report td.name, table.report th.name{text-align:left;}
+  table.report tr.explained td{color:var(--muted);}
 </style>
 </head>
 <body>
@@ -331,6 +338,11 @@
     <p class="hint" style="margin-top:0;">Every saved row keeps the inputs, the expected goals and all nine percentages, then shows what the real score did to each pick. Only the browser that saved a row can enter its result or delete it; everyone can read the list and its track record.</p>
     <p id="saved_summary" class="saved-summary"></p>
     <p id="saved_status" class="error" role="alert" hidden></p>
+    <details class="report" id="report">
+      <summary>📋 The model's own record card — what it said vs what happened</summary>
+      <div id="report_body"></div>
+      <p class="hint" id="report_note"></p>
+    </details>
     <div style="overflow-x:auto;">
       <table class="saved">
         <thead><tr><th>Date</th><th>Match</th><th>1X2</th><th>O/U 2.5</th><th>BTTS</th><th>Score</th><th>Right / wrong</th><th>Result</th></tr></thead>
@@ -351,10 +363,11 @@
     <p><b>How the model thinks</b> — in plain words:</p>
     <ul>
       <li><b>Shrink the sample:</b> 5–6 matches is a tiny, noisy sample. Every entered stat is pulled toward the league average (weight ~57% league average at n = 6, falling to ~29% by n = 20), so a freak hot streak can't dominate the prediction.</li>
-      <li><b>Attack base:</b> shrunk xG, xGOT and xA together say how many goals a team "should" score per game.</li>
-      <li><b>Opponent's defense:</b> each team's shrunk Goals prevented and Duels won form a defensive index (1.00 = league average). Your attack is <b>divided</b> by the opponent's index — a 1.20 defense cuts it by ~17%, a 0.80 defense boosts it by 25%. The index uses a smooth bound of 0.60–1.40, rather than a hard cutoff, to limit extreme inputs. It is a heuristic, not a calibrated measure of defense.</li>
-      <li><b>Home advantage:</b> added automatically — home team ×1.12, away team ×0.95. You never touch it.</li>
-      <li><b>Poisson math:</b> the final expected-goal numbers are turned into the probability of every possible score (0-0, 1-0, 2-1...), and those add up to the win/draw/loss percentages you see.</li>
+      <li><b>Attack base:</b> shrunk xG (55%), xGOT (25%) and xA (20%) together say how many goals a team "should" score per game. The blend is scaled so an average team reproduces the league average you typed.</li>
+      <li><b>Opponent's defense:</b> each team's shrunk Goals prevented forms a defensive index (1.00 = league average); Duels won only nudges it, because duels are a volume stat rather than a measure of defending. The index is deliberately weak — it moves a team's rate by at most 15% (0.85–1.15) — since that is all the signal the saved history shows in it.</li>
+      <li><b>Home advantage:</b> added automatically — home team ×1.14, away team ×0.86, measured across ~240,000 matches (home sides average 1.50 goals, away 1.14). The two average to exactly 1, so a league of average teams scores exactly the league total you entered. You never touch it.</li>
+      <li><b>Poisson math, with the low-score correction:</b> the two expected-goal numbers are turned into the probability of every scoreline (0-0, 1-0, 2-1…). Independent Poisson under-prices 0-0 and 1-1 by 1–3 points, so the Dixon–Coles correction nudges those four low scores before the matrix is renormalised. Every market — 1X2, double chance, Over/Under and BTTS — is then read off that one matrix, so the page can never contradict itself.</li>
+      <li><b>The model corrects itself:</b> once a market has 30 settled matches in the saved table, the page compares what it said with what happened to those exact matches and moves the price toward the truth — damped, so a short history cannot swing it. The record card under the saved list shows the standing correction, and it fades out of its own accord as the history grows.</li>
     </ul>
     <p><b>Team strength index</b> (the two split bars under the score matrix) — descriptive only, calculated from the raw inputs; it does <b>not</b> change any prediction:</p>
     <ul>
@@ -422,7 +435,11 @@ function calc(){
   }
   showError(errorBox, '');
   currentModel = model;
-  currentProbabilities = model.probabilities;
+  // The settled history corrects the model's known bias (see Predictions.fitCalibration).
+  // Everything shown below — bars, markets, the percentage history — uses these numbers, so
+  // what is saved is exactly what was on screen.
+  const probs = Predictions.calibrated(model.probabilities, state.calibration);
+  currentProbabilities = probs;
 
   const hName = document.getElementById("h_name").value || "Home";
   const aName = document.getElementById("a_name").value || "Away";
@@ -434,7 +451,6 @@ function calc(){
   document.getElementById("lam_h_l").textContent = hName+" expected goals";
   document.getElementById("lam_a_l").textContent = aName+" expected goals";
 
-  const probs = model.probabilities;
   document.getElementById("bar_h").style.width=(probs.home*100)+"%";
   document.getElementById("bar_d").style.width=(probs.draw*100)+"%";
   document.getElementById("bar_a").style.width=(probs.away*100)+"%";
@@ -528,6 +544,7 @@ const state = {
   configMessage: '',
   loadError: '',
   busy: false,
+  calibration: null,    // corrections fitted from the settled rows, see Predictions.fitCalibration
   open: new Set(),      // saved rows whose detail panel is open
   draft: {}             // scores typed but not saved yet, kept across re-renders
 };
@@ -833,6 +850,43 @@ function renderHistory(probabilities){
     : 'Nothing in your history has a real score yet. Save a prediction and enter the result in the saved table below — from then on, every matching percentage shows exactly what happened.';
 }
 
+// The scorecard: every market, over every settled prediction in the table.
+function renderReportCard(){
+  const box = document.getElementById('report_body');
+  const note = document.getElementById('report_note');
+  if(!box) return;
+  const card = Predictions.reportCard(state.rows);
+
+  if(!card.length){
+    box.innerHTML = '<p class="mini">Nothing settled yet. Enter a real score in the table below and the model starts keeping score here.</p>';
+    if(note) note.textContent = '';
+    return;
+  }
+
+  const body = card.map(row => {
+    const gap = row.gap * 100;
+    const cls = Math.abs(gap) < 3 ? '' : gap > 0 ? 'hit' : 'miss';
+    return `<tr><td class="name">${escapeHTML(row.label)}</td><td>${row.n}</td>`
+      + `<td>${(row.said*100).toFixed(1)}%</td><td>${(row.did*100).toFixed(1)}%</td>`
+      + `<td class="${cls}">${gap > 0 ? '+' : ''}${gap.toFixed(1)}</td></tr>`;
+  }).join('');
+  box.innerHTML = `<table class="report"><thead><tr><th class="name">Market</th><th>Matches</th>`
+    + `<th>Said</th><th>Happened</th><th>Gap</th></tr></thead><tbody>${body}</tbody></table>`;
+
+  if(!note) return;
+  const settled = state.rows.filter(Predictions.isSettled).length;
+  const applied = Object.values(state.calibration?.groups || {})
+    .filter(group => Math.abs(Predictions.deltaPoints(group.delta)) >= 0.1)
+    .map(group => {
+      const points = Predictions.deltaPoints(group.delta);
+      return `${group.label.toLowerCase()} ${points > 0 ? '+' : '\u2212'}${Math.abs(points).toFixed(1)} pts`;
+    });
+  const settledNote = `${settled} settled prediction${settled === 1 ? '' : 's'}. A gap is the error: negative means the model asked for more than happened, positive means it was too cautious.`;
+  note.textContent = settledNote + ' ' + (applied.length
+    ? `Applied to the prediction above: ${applied.join(' \u00b7 ')}, fitted from those rows and damped so a short history cannot swing it.`
+    : `No correction is applied yet: ${Predictions.CALIBRATION_MIN} settled matches are needed in a market before the model starts correcting itself.`);
+}
+
 function loadPredictions(){
   if(state.busy) return Promise.resolve();
   state.busy = true;
@@ -846,6 +900,9 @@ function loadPredictions(){
       state.configured = body.configured !== false;
       state.configMessage = body.message || '';
       state.rows = Array.isArray(body.predictions) ? body.predictions : [];
+      // The server fits the correction from every settled row, so the page uses exactly the
+      // same numbers; falling back to fitting the rows it just loaded keeps older deploys working.
+      state.calibration = body.calibration || Predictions.fitCalibration(state.rows);
       state.loadError = '';
     })
     .catch(err => {
@@ -856,7 +913,9 @@ function loadPredictions(){
     .finally(() => {
       state.busy = false;
       renderSaved();
-      renderHistory(currentProbabilities);
+      renderReportCard();
+      // Re-run the prediction so its percentages carry the correction the new rows brought in.
+      calc();
       updateSaveState();
     });
 }

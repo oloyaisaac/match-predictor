@@ -24,9 +24,19 @@ const MARKETS = [
 // number the visitor read on screen.
 function percent1(probability) { return Number((Number(probability) * 100).toFixed(1)); }
 
+// The real score, from a public row (homeScore) or a raw database row (home_score).
+function scoreOf(row) {
+  const home = row?.homeScore ?? row?.home_score;
+  const away = row?.awayScore ?? row?.away_score;
+  return {
+    home: home === null || home === undefined || home === '' ? null : Number(home),
+    away: away === null || away === undefined || away === '' ? null : Number(away)
+  };
+}
+
 function isSettled(row) {
-  return !!row && Number.isInteger(Number(row.homeScore)) && row.homeScore !== null
-    && Number.isInteger(Number(row.awayScore)) && row.awayScore !== null;
+  const { home, away } = scoreOf(row);
+  return home !== null && Number.isInteger(home) && away !== null && Number.isInteger(away);
 }
 
 // Did this market come in, given the final score?
@@ -54,9 +64,18 @@ function hits(row) {
   return result;
 }
 
+// The stored percentage for a market. Public rows carry `probabilities`, raw database rows
+// carry one column per market, and both are in percent — so the value is returned untouched
+// and the unit is settled later, by fractionOf().
 function probabilityOf(row, key) {
-  const value = row?.probabilities?.[key];
-  return Number.isFinite(Number(value)) ? Number(value) : null;
+  if (!row) return null;
+  const market = MARKETS.find(m => m.key === key);
+  const raw = row.probabilities?.[key] !== undefined && row.probabilities?.[key] !== null
+    ? row.probabilities[key]
+    : market ? row[market.column] : undefined;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
 }
 
 // For every market: the settled predictions whose stored percentage equals the given
@@ -105,6 +124,122 @@ function history(rows, current, minimum) {
   return groupHistory(rows, percentages, minimum);
 }
 
+// ---- Calibration: the model's own saved results, turned into a correction ---------------
+//
+// The saved history is the only honest scorecard the model has. Ninety-odd settled matches
+// already showed one clear bias: both-teams-to-score was quoted about six points too high.
+// Each free-standing market gets a single logit intercept, fitted to the settled rows and
+// shrunk toward zero, so a small sample cannot swing the model around and the correction
+// fades in as the history grows.
+//
+// The 1X2 group is deliberately not calibrated: home, draw and away must add to 100%, and
+// exactly one of them happens, so the three cannot be biased as a set — only tilted, which
+// is what the home/away factors in the model handle.
+const CALIBRATION_GROUPS = [
+  { key: 'goals', label: 'Over / under 2.5 goals', markets: ['over25'] },
+  { key: 'btts', label: 'Both teams to score', markets: ['btts'] }
+];
+const CALIBRATION_MIN = 30;    // settled markets needed before a market is touched at all
+const CALIBRATION_PRIOR = 200; // pseudo-matches pulling a correction back toward zero
+const CALIBRATION_MAX = 0.6;   // never move a price by more than ~10 points at 50%
+
+const logit = p => Math.log(p / (1 - p));
+const expit = x => 1 / (1 + Math.exp(-x));
+const squash = (p, lo, hi) => Math.min(hi, Math.max(lo, p));
+
+// A probability as a 0-1 fraction, whatever unit the row carries: saved rows store
+// percentages (80.5), a freshly computed model returns fractions (0.805).
+function fractionOf(row, key) {
+  const value = probabilityOf(row, key);
+  if (value === null) return null;
+  return value > 1 ? value / 100 : value;
+}
+
+// Fit one correction per free-standing market from settled rows.
+// Accepts public rows ({ probabilities, homeScore }) and raw database rows ({ p_btts, home_score }).
+function fitCalibration(rows) {
+  const settled = (rows || []).filter(isSettled);
+  const groups = {};
+  for (const group of CALIBRATION_GROUPS) {
+    const pairs = [];
+    for (const row of settled) {
+      for (const key of group.markets) {
+        const p = fractionOf(row, key);
+        if (p === null) continue;
+        const score = scoreOf(row);
+        pairs.push({ p, hit: settles(key, score.home, score.away) ? 1 : 0 });
+      }
+    }
+    const n = pairs.length;
+    const said = n ? pairs.reduce((sum, pair) => sum + pair.p, 0) / n : null;
+    const did = n ? pairs.reduce((sum, pair) => sum + pair.hit, 0) / n : null;
+    let delta = 0;
+    if (n >= CALIBRATION_MIN && said !== null) {
+      // The logit shift that makes the average stated probability equal the share of them
+      // that actually happened. Monotone in delta, so a bisection is exact enough.
+      let lo = -4, hi = 4;
+      for (let step = 0; step < 60; step++) {
+        const mid = (lo + hi) / 2;
+        const mean = pairs.reduce((sum, pair) => sum + expit(logit(squash(pair.p, 0.002, 0.998)) + mid), 0) / n;
+        if (mean < did) lo = mid; else hi = mid;
+      }
+      const fitted = (lo + hi) / 2;
+      delta = squash(fitted * (n / (n + CALIBRATION_PRIOR)), -CALIBRATION_MAX, CALIBRATION_MAX);
+    }
+    groups[group.key] = { key: group.key, label: group.label, markets: group.markets, n, said, did, delta };
+  }
+  return { settled: settled.length, minimum: CALIBRATION_MIN, groups };
+}
+
+// How many percentage points a fitted correction is worth at a 50/50 price.
+function deltaPoints(delta) {
+  return (expit(Number(delta) || 0) - 0.5) * 100;
+}
+
+// Apply the fitted corrections to a live prediction. Identities are preserved: 1X + X2 + 12
+// still add to 2 and over + under still add to 1, so the page never contradicts itself.
+function calibrated(probabilities, calibration) {
+  const given = probabilities || {};
+  const delta = key => Number(calibration?.groups?.[key]?.delta) || 0;
+  const move = (value, shift) => (Number.isFinite(Number(value))
+    ? expit(logit(squash(Number(value), 0.002, 0.998)) + shift)
+    : 0);
+
+  const over25 = move(given.over25, delta('goals'));
+  const btts = move(given.btts, delta('btts'));
+  return {
+    ...given,
+    over25,
+    under25: 1 - over25,
+    btts
+  };
+}
+
+// The report card the page shows: every market, what the model said, what actually happened.
+function reportCard(rows) {
+  const settled = (rows || []).filter(isSettled);
+  return MARKETS.map(market => {
+    let n = 0, said = 0, did = 0;
+    for (const row of settled) {
+      const p = fractionOf(row, market.key);
+      if (p === null) continue;
+      const score = scoreOf(row);
+      n += 1;
+      said += p;
+      if (settles(market.key, score.home, score.away)) did += 1;
+    }
+    return {
+      key: market.key,
+      label: market.label,
+      group: market.group,
+      n,
+      said: n ? said / n : null,
+      did: n ? did / n : null,
+      gap: n ? (did - said) / n : null
+    };
+  }).filter(row => row.n > 0);
+}
+
 // The model's own pick in each market group, as the page presents them.
 function picks(row) {
   const p = key => probabilityOf(row, key);
@@ -138,6 +273,10 @@ function summary(rows) {
   };
 }
 
-const api = { MARKETS, percent1, isSettled, settles, hits, groupHistory, history, picks, summary };
+const api = {
+  MARKETS, CALIBRATION_GROUPS, CALIBRATION_MIN, CALIBRATION_PRIOR, CALIBRATION_MAX,
+  percent1, isSettled, scoreOf, settles, hits, groupHistory, history, picks, summary,
+  fractionOf, fitCalibration, calibrated, deltaPoints, reportCard
+};
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictions = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
