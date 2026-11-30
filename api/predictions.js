@@ -91,6 +91,9 @@ function readInputs(inputs) {
   }
   const error = Predictor.validate(values);
   if (error) throw new HttpError(400, error);
+  // The venue mode is part of the prediction, not a display setting: it has to survive the
+  // round trip so the server recomputes exactly the numbers the visitor saw.
+  if (inputs.venueSplit === true) values.venueSplit = true;
   return values;
 }
 

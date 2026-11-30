@@ -41,6 +41,48 @@ match, which is why Over 2.5 and BTTS used to run hot.
    renormalised. Every market is then read off that one matrix.
 6. **The model corrects itself** — see *"The model's record card"* below.
 
+## 🎚️ Two ways in: overall averages or venue form
+
+The numbers you type decide the accuracy far more than any weight in the model, so there are
+two ways to enter them:
+
+- **Overall averages (default).** The team's overall xG, xGOT, xA, goals prevented and duels
+  won, over its last ~6 matches home and away. The model adds the measured home advantage itself
+  (×1.14 / ×0.86).
+- **Venue-specific (tick the box).** The home team's **home** games and the away team's **away**
+  games — the venue filter on Sofascore. That information is real and the model throws it away
+  when you mix venues, so in this mode the boost is folded into the league baseline instead of
+  being applied on top: an average home side is judged against 1.14 × the league average, an
+  average away side against 0.86 ×, and neither is boosted a second time.
+
+The two descriptions of the same average team produce **exactly the same expected goals**
+(tested), so switching mode never silently inflates or deflates a prediction — it only decides
+whether the venue form you entered is used or averaged away. The mode travels with the saved
+record, so the server recomputes exactly the numbers that were on screen.
+
+## ⚠️ Check these inputs
+
+Under the prediction, the page lists anything about the numbers that looks like a data-entry
+mistake — never blocking the calculation, because only you can see the page you copied from:
+
+- a league average xG that is really a **whole-match total** (2.7 when it should be ~1.35);
+- xGOT entered **above** xG, or xA far from its usual 70–80% of xG (the boxes are easy to swap);
+- **both goals prevented left at 0**, which is the empty box rather than a stat;
+- the same team pasted into both columns, or a duel count outside the usual 30–70;
+- a sample of fewer than four matches, where the model leans almost entirely on the league average.
+
+Each warning names the field and the reason. The prediction still runs — but you now know why it
+might be wrong.
+
+## 🎯 What these exact prices have been worth
+
+Above the prediction, each of the nine markets is matched against the saved history in
+**5-point bands**: if today's Over 2.5 is 57%, the panel shows every settled match that was
+quoted 55–60%, how many there were, and how many actually came in. A band with fewer than three
+settled matches says so rather than pretending. This is the honest answer to "can I trust this
+number?", and it is where the model's weak spots show up first: a price that keeps coming in
+far below what it claims is not an opportunity.
+
 ## 🎯 Opponent adjustment & Bayesian shrinkage
 
 No historical database or extra data entry is required — the correction is computed entirely

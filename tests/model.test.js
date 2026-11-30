@@ -79,3 +79,50 @@ test('unusable inputs are still refused', () => {
   assert.match(Predictor.compute({ ...DEFAULT, lg_n: 0 }).error, /lg n/);
   assert.match(Predictor.compute({ ...DEFAULT, h_xg: 99 }).error, /h xg/);
 });
+
+test('venue-specific numbers are not given the home boost twice', () => {
+  // The same average team, described two ways: overall averages, and home-only numbers that
+  // are 1.14x bigger. Both must produce exactly the same expected goals.
+  const overall = Predictor.compute(AVERAGE);
+  const split = Predictor.compute({
+    ...AVERAGE,
+    venueSplit: true,
+    h_xg: 1.35 * Predictor.HOME_BOOST, h_xgot: 1.30 * Predictor.HOME_BOOST, h_xa: 1.10 * Predictor.HOME_BOOST,
+    a_xg: 1.35 * Predictor.AWAY_DROP, a_xgot: 1.30 * Predictor.AWAY_DROP, a_xa: 1.10 * Predictor.AWAY_DROP
+  });
+  assert.ok(Math.abs(split.lambdaHome - overall.lambdaHome) < 1e-9,
+    `${split.lambdaHome.toFixed(4)} vs ${overall.lambdaHome.toFixed(4)}`);
+  assert.ok(Math.abs(split.lambdaAway - overall.lambdaAway) < 1e-9,
+    `${split.lambdaAway.toFixed(4)} vs ${overall.lambdaAway.toFixed(4)}`);
+  assert.equal(split.venue, 'split');
+  assert.equal(overall.venue, 'overall');
+});
+
+test('a venue split keeps the league total and moves the information into the baseline', () => {
+  const model = Predictor.compute({
+    ...AVERAGE, venueSplit: true,
+    h_xg: 2.0, h_xgot: 1.9, h_xa: 1.4,
+    a_xg: 0.9, a_xgot: 0.85, a_xa: 0.8
+  });
+  // A team scoring 2.0 in its home games against a home baseline of 1.54 is 30% above average,
+  // and it keeps that edge instead of having 1.14 applied on top.
+  const plain = Predictor.compute({ ...AVERAGE, h_xg: 2.0, h_xgot: 1.9, h_xa: 1.4, a_xg: 0.9, a_xgot: 0.85, a_xa: 0.8 });
+  assert.ok(model.lambdaHome < plain.lambdaHome, 'the split does not stack the boost');
+  assert.ok(model.lambdaAway > plain.lambdaAway, 'and the away side gets its own baseline');
+});
+
+test('the input checks catch the mistakes that quietly wreck a prediction', () => {
+  const clean = Predictor.sanity(DEFAULT);
+  assert.deepEqual(clean, [], 'a normal set of numbers raises nothing');
+
+  const fields = values => Predictor.sanity(values).map(problem => problem.field);
+  assert.ok(fields({ ...DEFAULT, lg_xg: 2.7 }).includes('lg_xg'), 'a per-match total is caught');
+  assert.ok(fields({ ...DEFAULT, h_xgot: 2.9 }).includes('h_xgot'), 'a swapped xGOT is caught');
+  assert.ok(fields({ ...DEFAULT, h_gp: 0, a_gp: 0 }).includes('h_gp'), 'two empty goalkeeping boxes are caught');
+  assert.ok(fields({ ...DEFAULT, a_xg: DEFAULT.h_xg, a_xgot: DEFAULT.h_xgot, a_xa: DEFAULT.h_xa, a_gp: DEFAULT.h_gp, a_dw: DEFAULT.h_dw }).includes('h_xg'),
+    'the same team pasted into both columns is caught');
+  assert.ok(fields({ ...DEFAULT, lg_n: 2 }).includes('lg_n'), 'a tiny sample is flagged');
+  assert.ok(fields({ ...DEFAULT, h_dw: 140 }).includes('h_dw'), 'an impossible duel count is flagged');
+  // It never blocks the prediction: unusable numbers are the validator's job, not this one's.
+  assert.deepEqual(Predictor.sanity({ ...DEFAULT, h_xg: 99 }), []);
+});

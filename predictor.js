@@ -73,17 +73,71 @@ function attackIndex(xg, xgot, xa, leagueXA) {
 }
 
 // Expected goals from SHRUNK attacking stats and the OPPONENT's defensive index.
-// league is { xg, xgot, xa } — the five league averages the visitor typed.
-function lambda(xg, xgot, xa, league, oppDef, isHome) {
-  const base = attackIndex(xg, xgot, xa, league.xa);
-  const average = attackIndex(league.xg, league.xgot, league.xa, league.xa);
-  // 1) attack base, scaled so an average attack reproduces the league average
-  let atk = average > 0 ? (league.xg * base) / average : league.xg;
+// `baseline` is the league average this team is being measured against: for overall stats it
+// is the league average itself, and for venue-specific stats it is that average moved to the
+// venue (1.14x at home, 0.86x away) — so a team whose numbers already contain its home form
+// is not given the home boost a second time.
+function lambda(xg, xgot, xa, baseline, oppDef) {
+  const base = attackIndex(xg, xgot, xa, baseline.xa);
+  const average = attackIndex(baseline.xg, baseline.xgot, baseline.xa, baseline.xa);
+  // 1) attack base, scaled so an average attack reproduces its baseline
+  let atk = average > 0 ? (baseline.xg * base) / average : baseline.xg;
   // 2) opponent adjustment: strong defense divides your attack, weak defense multiplies it
   atk *= 1 / oppDef;
-  // 3) automatic home advantage
-  atk *= isHome ? HOME_BOOST : AWAY_DROP;
   return Math.max(0.05, atk);
+}
+
+// The five league averages, moved to a venue. Everything except the attacking averages is
+// left alone: goals prevented and duels won are goalkeeper/volume numbers, and the defensive
+// index compares them with the league rather than with a venue.
+function venueBaseline(league, factor) {
+  return { xg: league.xg * factor, xgot: league.xgot * factor, xa: league.xa * factor };
+}
+
+// Input checks that catch the mistakes which quietly wreck a prediction. They never block a
+// calculation — the model still runs — but each one names the field and what looks wrong.
+function sanity(values) {
+  const problems = [];
+  if (validate(values)) return problems;   // unusable numbers are already reported elsewhere
+  const v = id => values[id];
+  const add = (field, message) => problems.push({ field, message });
+  const lgXg = v('lg_xg');
+  const lgXa = v('lg_xa');
+
+  if (lgXg > 2.2) add('lg_xg', `League average xG of ${lgXg} is what a whole match produces (both teams), not one team — it is normally 1.1–1.6.`);
+  if (lgXg < 0.85) add('lg_xg', `League average xG of ${lgXg} is unusually low — it is normally 1.1–1.6.`);
+  if (lgXa > lgXg) add('lg_xa', `League average xA (${lgXa}) is above league average xG (${lgXg}), which almost never happens — the two columns may be swapped.`);
+  if (v('lg_gp') > 3) add('lg_gp', `League average goals prevented of ${v('lg_gp')} is high — it is normally around 1.0.`);
+  if (v('lg_dw') > 90 || v('lg_dw') < 25) add('lg_dw', `League average duels won of ${v('lg_dw')} is outside the usual 30–70.`);
+  if (v('lg_n') < 4) add('lg_n', `Only ${v('lg_n')} matches sampled: the model will lean almost entirely on the league average, so its numbers will barely move.`);
+
+  for (const side of ['h', 'a']) {
+    const label = side === 'h' ? 'Home' : 'Away';
+    const xg = v(`${side}_xg`), xgot = v(`${side}_xgot`), xa = v(`${side}_xa`);
+    if (lgXg > 0 && xg > lgXg * 2.6) {
+      add(`${side}_xg`, `${label} xG of ${xg} is ${(xg / lgXg).toFixed(1)}× the league average — is that a season total rather than a per-match figure?`);
+    }
+    if (xgot > xg * 1.35 && xgot - xg > 0.25) {
+      add(`${side}_xgot`, `${label} xGOT (${xgot}) is well above its xG (${xg}). xGOT normally sits just under xG — the two boxes are easy to swap.`);
+    }
+    if (xg > 0.2 && xa > 0 && xg / xa > 3) {
+      add(`${side}_xa`, `${label} xA of ${xa} is very small next to an xG of ${xg}. xA is normally about 70–80% of xG — check the passing view.`);
+    }
+    if (xa > xg * 1.4 && xa - xg > 0.3) {
+      add(`${side}_xa`, `${label} xA (${xa}) is well above its xG (${xg}) — unusual, and often a sign the two were mixed up.`);
+    }
+    if (v(`${side}_dw`) > 80 || v(`${side}_dw`) < 20) add(`${side}_dw`, `${label} duels won of ${v(`${side}_dw`)} is outside the usual 30–70 per match.`);
+    if (Math.abs(v(`${side}_gp`)) > 4) add(`${side}_gp`, `${label} goals prevented of ${v(`${side}_gp`)} is a long way from zero — it is normally between −3 and +3.`);
+  }
+
+  if (v('h_gp') === 0 && v('a_gp') === 0) {
+    add('h_gp', 'Both goals prevented are 0 — that is the empty box, not a stat. If you could not find it, the model will treat both goalkeepers as exactly average.');
+  }
+  const stats = ['xg', 'xgot', 'xa', 'gp', 'dw'];
+  if (stats.every(stat => Math.abs(v('h_' + stat) - v('a_' + stat)) < 1e-9)) {
+    add('h_xg', 'Both teams have identical numbers in all five stats — check you did not copy the same team into both columns.');
+  }
+  return problems;
 }
 
 const LIMIT_MESSAGE = 'These inputs produce more than 20 expected goals for a team. Check the team stats and league averages.';
@@ -103,10 +157,17 @@ function compute(values) {
     h: { xg: v('h_xg'), xgot: v('h_xgot'), xa: v('h_xa'), gp: v('h_gp'), dw: v('h_dw') },
     a: { xg: v('a_xg'), xgot: v('a_xgot'), xa: v('a_xa'), gp: v('a_gp'), dw: v('a_dw') }
   };
+  // Venue-specific stats are pulled toward what an average team does at that venue, not toward
+  // the overall average — otherwise the shrinkage would quietly undo the venue split.
+  const split = values.venueSplit === true;
+  const prior = {
+    h: split ? { xg: avg.xg * HOME_BOOST, xgot: avg.xgot * HOME_BOOST, xa: avg.xa * HOME_BOOST, gp: avg.gp, dw: avg.dw } : avg,
+    a: split ? { xg: avg.xg * AWAY_DROP, xgot: avg.xgot * AWAY_DROP, xa: avg.xa * AWAY_DROP, gp: avg.gp, dw: avg.dw } : avg
+  };
   const S = { h: {}, a: {} };
   for (const side of ['h', 'a']) {
     for (const stat of ['xg', 'xgot', 'xa', 'gp', 'dw']) {
-      S[side][stat] = shrink(raw[side][stat], avg[stat], n, SHRINK_K);
+      S[side][stat] = shrink(raw[side][stat], prior[side][stat], n, SHRINK_K);
     }
   }
 
@@ -115,9 +176,14 @@ function compute(values) {
   const defA = defensiveIndex(S.a.gp, S.a.dw, avg.gp, avg.dw);
 
   // ---- 3) Expected goals from corrected inputs ----
+  // Two ways in. Overall stats get the measured home/away factors applied here; venue-specific
+  // stats (the home team's home games, the away team's away games) already contain that
+  // information, so it is folded into the baseline instead of being applied twice.
   const league = { xg: avg.xg, xgot: avg.xgot, xa: avg.xa };
-  const lh = lambda(S.h.xg, S.h.xgot, S.h.xa, league, defA, true);
-  const la = lambda(S.a.xg, S.a.xgot, S.a.xa, league, defH, false);
+  const homeLine = split ? venueBaseline(league, HOME_BOOST) : league;
+  const awayLine = split ? venueBaseline(league, AWAY_DROP) : league;
+  const lh = lambda(S.h.xg, S.h.xgot, S.h.xa, homeLine, defA) * (split ? 1 : HOME_BOOST);
+  const la = lambda(S.a.xg, S.a.xgot, S.a.xa, awayLine, defH) * (split ? 1 : AWAY_DROP);
 
   if (!Number.isFinite(lh) || !Number.isFinite(la) || lh > 20 || la > 20) return { error: LIMIT_MESSAGE };
 
@@ -168,6 +234,7 @@ function compute(values) {
     maxGoals,
     grid,
     dixonColes: DC_RHO,
+    venue: split ? 'split' : 'overall',
     probabilities: {
       home: pH, draw: pD, away: pA,
       homeOrDraw: pH + pD, awayOrDraw: pA + pD, noDraw: pH + pA,
@@ -190,7 +257,7 @@ function topScorelines(grid, count) {
 const api = {
   HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
   FIELDS, LIMIT_MESSAGE,
-  validate, compute, topScorelines, poisson, shrink, defensiveIndex, attackIndex, lambda
+  validate, sanity, compute, topScorelines, poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictor = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -133,6 +133,20 @@
   details.more summary{font-size:.72rem; font-weight:600; color:var(--blue); list-style:none;}
   details.more summary::-webkit-details-marker{display:none;}
   details.more summary:hover{text-decoration:underline;}
+  .venue-bar{margin:14px 0 0; background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:10px 14px; font-size:.8rem;}
+  .venue-bar label{display:block; cursor:pointer;}
+  .venue-bar input[type=checkbox]{width:auto; margin-right:6px; vertical-align:middle;}
+  .venue-bar .mini{margin-top:4px;}
+  .sanity{margin:0 0 12px; background:rgba(255,196,0,.07); border:1px solid #7a6420; border-radius:10px; padding:10px 14px; font-size:.78rem;}
+  .sanity b{display:block; margin-bottom:6px; color:#ffd479;}
+  .sanity ul{margin:0; padding-left:18px;}
+  .sanity li{margin:3px 0;}
+  .worth{margin-top:16px; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:12px 14px;}
+  .worth h3{font-size:.85rem; margin-bottom:8px;}
+  table.worth{border-collapse:collapse; width:100%; font-size:.75rem;}
+  table.worth th, table.worth td{border:1px solid var(--border); padding:5px 8px; text-align:center;}
+  table.worth th{background:var(--panel); color:var(--muted); font-weight:600;}
+  table.worth td.name, table.worth th.name{text-align:left;}
   details.report{margin-top:14px; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 14px;}
   details.report summary{font-weight:600; font-size:.85rem; cursor:pointer;}
   table.report{border-collapse:collapse; width:100%; font-size:.75rem; margin-top:10px;}
@@ -148,7 +162,13 @@
   <p class="sub">Enter 5 numbers per team from Sofascore → opponent-adjusted, shrinkage-corrected win/draw/loss probabilities, likely scores, Over/Under and BTTS.</p>
 
   <div class="note">
-    🏟️ <b>Home advantage is automatic.</b> The team on the left is the HOME team — it gets the standard boost (home teams score ~12% more, based on decades of football history). You don't need to enter anything for it.
+    🏟️ <b>Home advantage is automatic.</b> The team on the left is the HOME team — it gets the measured boost (home ×1.14, away ×0.86 across ~240,000 matches). You don't need to enter anything for it. If you would rather enter each team's <b>own venue form</b> (the home team's home games, the away team's away games), tick the box under the inputs — the boost is then folded into the baseline instead of being added on top.
+  </div>
+
+  <div class="venue-bar">
+    <label><input type="checkbox" id="venue_split"> <b>These numbers are from home/away-only matches</b>
+      <span class="hint">— the home team's home games and the away team's away games, i.e. the venue filter on Sofascore. Leave it off if they are the team's overall averages.</span></label>
+    <div class="mini" id="venue_hint"></div>
   </div>
 
   <div class="grid">
@@ -262,6 +282,7 @@
   <!-- RESULTS -->
   <div class="card results">
     <h2>📊 Prediction</h2>
+    <div id="sanity" class="sanity" hidden></div>
     <div class="save-bar">
       <div class="save-fields">
         <div><label for="save_date">Match date <span class="hint">(optional)</span></label><input type="date" id="save_date"></div>
@@ -302,6 +323,12 @@
       <div class="stat"><div class="v" id="st_o25">–</div><div class="l">Over 2.5 goals</div><div class="odds" id="od_o25"></div></div>
       <div class="stat"><div class="v" id="st_u25">–</div><div class="l">Under 2.5 goals</div><div class="odds" id="od_u25"></div></div>
       <div class="stat"><div class="v" id="st_btts">–</div><div class="l">Both teams to score</div><div class="odds" id="od_btts"></div></div>
+    </div>
+
+    <div class="worth" id="worth" hidden>
+      <h3>🎯 What these exact prices have been worth</h3>
+      <div id="worth_body"></div>
+      <p class="hint" id="worth_note"></p>
     </div>
 
 
@@ -405,6 +432,10 @@ function readValues(){
     const raw = el && el.value != null ? String(el.value) : '';
     values[id] = raw.trim() === '' ? NaN : Number(raw);
   }
+  // The venue flag travels with the numbers, so a saved row is recomputed exactly as it was
+  // shown: same inputs, same mode.
+  const split = document.getElementById('venue_split');
+  values.venueSplit = !!(split && split.checked);
   return values;
 }
 function validateInputs(){ return Predictor.validate(readValues()); }
@@ -421,6 +452,64 @@ function showError(box, message){
   document.querySelector('.results').hidden = !!message;
 }
 
+// Data-entry checks: what looks wrong about the numbers, before they become a prediction.
+function renderSanity(values){
+  const box = document.getElementById('sanity');
+  if(!box) return;
+  const problems = Predictor.sanity(values);
+  if(!problems.length){ box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = '<b>⚠ Check these inputs — the prediction below uses them as typed:</b><ul>'
+    + problems.map(problem => `<li>${escapeHTML(problem.message)}</li>`).join('') + '</ul>';
+}
+
+// Which baseline the numbers are being judged against.
+function renderVenueHint(model){
+  const el = document.getElementById('venue_hint');
+  if(!el || !model || model.error) return;
+  const hName = document.getElementById('h_name').value || 'the home team';
+  const aName = document.getElementById('a_name').value || 'the away team';
+  el.textContent = model.venue === 'split'
+    ? `Venue-specific mode: ${hName}'s home games and ${aName}'s away games, judged against that venue's average. No extra home boost is added on top.`
+    : 'Overall averages: the model applies the home and away boost itself (×1.14 / ×0.86).';
+}
+
+// What a price like today's has actually been worth in the saved history.
+const WORTH_MARKETS = [
+  ['home', 'Home win'], ['draw', 'Draw'], ['away', 'Away win'],
+  ['homeOrDraw', '1X'], ['awayOrDraw', 'X2'], ['noDraw', '12'],
+  ['over25', 'Over 2.5'], ['under25', 'Under 2.5'], ['btts', 'BTTS']
+];
+
+function renderWorth(probabilities){
+  const wrap = document.getElementById('worth');
+  const body = document.getElementById('worth_body');
+  const note = document.getElementById('worth_note');
+  if(!wrap || !body) return;
+  if(!probabilities){ wrap.hidden = true; return; }
+
+  const rows = [];
+  for(const [key, label] of WORTH_MARKETS){
+    const value = Number(probabilities[key]);
+    if(!Number.isFinite(value)) continue;
+    const band = Predictions.bandFor(state.rows, key, value);
+    if(!band) continue;
+    const gap = (band.did - band.said) * 100;
+    const verdict = band.enough
+      ? (gap >= 3 ? '<span class="hit">better than quoted</span>' : gap <= -3 ? '<span class="miss">worse than quoted</span>' : 'about as quoted')
+      : `<span class="mini">needs ${band.minimum}</span>`;
+    rows.push(`<tr><td class="name">${escapeHTML(label)}</td><td>${(value*100).toFixed(1)}%</td>`
+      + `<td>${band.low}–${band.high}%</td><td>${band.n}</td><td>${(band.did*100).toFixed(0)}%</td><td>${verdict}</td></tr>`);
+  }
+
+  if(!rows.length){ wrap.hidden = true; if(note) note.textContent = ''; return; }
+  wrap.hidden = false;
+  body.innerHTML = '<table class="worth"><thead><tr><th class="name">Market</th><th>Today</th><th>Band</th>'
+    + '<th>Matches</th><th>Came in</th><th>Verdict</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+  if(note) note.textContent = 'Each row is the saved matches whose percentage sat in the same 5-point band as today\u2019s number. '
+    + 'A band needs ' + 3 + ' settled matches before it is worth reading; below that it is one or two results.';
+}
+
 function calc(){
   const errorBox = document.getElementById("validation_error");
   const values = readValues();
@@ -429,7 +518,9 @@ function calc(){
   if(model.error){
     currentModel = null; currentProbabilities = null;
     showError(errorBox, model.error);
+    renderSanity(values);
     renderHistory(null);
+    renderWorth(null);
     updateSaveState();
     return;
   }
@@ -531,6 +622,9 @@ function calc(){
   document.getElementById("def_lbl_h").innerHTML = "<b>"+escapeHTML(hName)+"</b> · Goals prevented "+hGp.toFixed(2)+" · Duels "+hDw.toFixed(1);
   document.getElementById("def_lbl_a").innerHTML = "<b>"+escapeHTML(aName)+"</b> · Goals prevented "+aGp.toFixed(2)+" · Duels "+aDw.toFixed(1);
 
+  renderSanity(values);
+  renderVenueHint(model);
+  renderWorth(probs);
   renderHistory(probs);
   updateSaveState();
 }
@@ -1031,6 +1125,7 @@ function resetDefaults(){
 }
 
 document.querySelectorAll("input").forEach(el=>el.addEventListener("input",calc));
+document.querySelectorAll('input[type="checkbox"]').forEach(el=>el.addEventListener('change',calc));
 calc();
 // The vm-based tests run this script without a network, so wiring the saved list waits for
 // a real browser.
