@@ -240,6 +240,45 @@ function reportCard(rows) {
   }).filter(row => row.n > 0);
 }
 
+// Every settled match, bucketed by the percentage it was quoted at, for one market. The page
+// uses this to answer "what has a price like today's actually been worth?" — a 55% that has
+// come in 43% of the time is worth knowing before you act on it.
+function bands(rows, key, width, minimum) {
+  const size = Number.isFinite(width) && width > 0 ? width : 5;
+  const need = Number.isInteger(minimum) && minimum > 0 ? minimum : 3;
+  const settled = (rows || []).filter(isSettled);
+  const buckets = new Map();
+  for (const row of settled) {
+    const probability = fractionOf(row, key);
+    if (probability === null) continue;
+    const score = scoreOf(row);
+    const low = Math.floor((probability * 100) / size) * size;
+    const bucket = buckets.get(low) || { low, high: low + size, n: 0, hits: 0, said: 0 };
+    bucket.n += 1;
+    bucket.said += probability;
+    if (settles(key, score.home, score.away)) bucket.hits += 1;
+    buckets.set(low, bucket);
+  }
+  return [...buckets.values()]
+    .map(bucket => ({
+      low: bucket.low,
+      high: bucket.high,
+      n: bucket.n,
+      said: bucket.said / bucket.n,
+      did: bucket.hits / bucket.n,
+      enough: bucket.n >= need,
+      minimum: need
+    }))
+    .sort((a, b) => a.low - b.low);
+}
+
+// The band a live percentage falls into.
+function bandFor(rows, key, probability, width, minimum) {
+  const percent = Number(probability) * 100;
+  if (!Number.isFinite(percent)) return null;
+  return bands(rows, key, width, minimum).find(band => percent >= band.low && percent < band.high) || null;
+}
+
 // The model's own pick in each market group, as the page presents them.
 function picks(row) {
   const p = key => probabilityOf(row, key);
@@ -276,7 +315,7 @@ function summary(rows) {
 const api = {
   MARKETS, CALIBRATION_GROUPS, CALIBRATION_MIN, CALIBRATION_PRIOR, CALIBRATION_MAX,
   percent1, isSettled, scoreOf, settles, hits, groupHistory, history, picks, summary,
-  fractionOf, fitCalibration, calibrated, deltaPoints, reportCard
+  fractionOf, fitCalibration, calibrated, deltaPoints, reportCard, bands, bandFor
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictions = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

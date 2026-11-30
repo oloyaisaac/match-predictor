@@ -285,3 +285,20 @@ test('a broken calibration read never blocks a save', async () => {
   assert.equal(res.code, 201, 'the save still goes through');
   assert.equal(db.rows[0].p_over25, Predictions.percent1(raw.probabilities.over25), 'stored uncorrected');
 });
+
+test('the venue mode travels with the numbers and is recomputed the same way', async () => {
+  const { db, handler } = setup();
+  const splitInputs = { ...INPUTS, venueSplit: true };
+  const res = await send(handler, {
+    method: 'POST',
+    body: saveBody({ inputs: splitInputs, homeTeam: 'Split', awayTeam: 'Mode', matchDate: '2026-11-28' })
+  });
+  assert.equal(res.code, 201);
+  const stored = db.rows[0];
+  const expected = Predictor.compute(splitInputs);
+  assert.equal(stored.expected_home, Number(expected.lambdaHome.toFixed(2)));
+  assert.notEqual(stored.expected_home, Number(Predictor.compute(INPUTS).lambdaHome.toFixed(2)),
+    'venue-specific numbers must not be boosted a second time');
+  assert.equal(stored.inputs.venueSplit, true, 'the saved record keeps the mode it was made in');
+  assert.equal(res.body.prediction.inputs.venueSplit, true);
+});
