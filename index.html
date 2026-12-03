@@ -372,7 +372,7 @@
     </details>
     <div style="overflow-x:auto;">
       <table class="saved">
-        <thead><tr><th>Date</th><th>Match</th><th>1X2</th><th>O/U 2.5</th><th>BTTS</th><th>Score</th><th>Right / wrong</th><th>Result</th></tr></thead>
+        <thead><tr><th>Date</th><th>Match</th><th>1X2</th><th>O/U 2.5</th><th>BTTS</th><th>Most likely</th><th>Score</th><th>Right / wrong</th><th>Result</th></tr></thead>
         <tbody id="saved_body"></tbody>
       </table>
     </div>
@@ -776,7 +776,13 @@ function detailPrediction(row){
   const result = row.homeScore === null
     ? '<span class="mini">The real score has not been entered yet, so none of these is scored.</span>'
     : `<b>Real score ${row.homeScore}–${row.awayScore}</b> <span class="mini">· every market above is marked against it</span>`;
+  const lines = savedScorelines(row, 6);
+  const linesHTML = lines.length
+    ? `<div class="mini" style="margin-bottom:4px;">Most likely scorelines</div>
+      <div class="scorelist">${lines.map(line => `<div class="scorechip"><b>${line.home}–${line.away}</b> &nbsp;${(Number(line.p)*100).toFixed(1)}%</div>`).join('')}</div>`
+    : '';
   return `<div class="detail-goals">⚽ ${Number(row.expectedHome).toFixed(2)} – ${Number(row.expectedAway).toFixed(2)} expected goals</div>
+    <div style="margin-bottom:10px;">${linesHTML}</div>
     <div class="mkt-grid">${markets}</div>
     <div style="margin-top:8px;">${result}</div>
     <p class="mini" style="margin-top:8px;">Saved ${escapeHTML(formatDate(row.createdAt))}${row.matchDate ? ` · match on ${escapeHTML(formatDate(row.matchDate))}` : ''}${row.league ? ` · ${escapeHTML(row.league)}` : ''}.</p>`;
@@ -839,6 +845,24 @@ function toggleDetail(id){
   renderSaved();
 }
 
+// The scorelines a saved row remembers. Rows saved before the column existed are derived from
+// their own stored expected goals, so no row is ever blank here.
+function savedScorelines(row, count){
+  const n = count || 2;
+  if(Array.isArray(row.scorelines) && row.scorelines.length) return row.scorelines.slice(0, n);
+  const home = Number(row.expectedHome), away = Number(row.expectedAway);
+  if(!Number.isFinite(home) || !Number.isFinite(away)) return [];
+  return Predictor.scorelines(home, away, n);
+}
+
+function scorelinesCell(row){
+  const lines = savedScorelines(row, 2);
+  if(!lines.length) return '<span class="mini">—</span>';
+  const [first, second] = lines;
+  return `<div><b>${first.home}–${first.away}</b> <span class="mini">${(Number(first.p)*100).toFixed(1)}%</span></div>`
+    + (second ? `<div class="mini">${second.home}–${second.away} · ${(Number(second.p)*100).toFixed(1)}%</div>` : '');
+}
+
 function renderSaved(){
   const body = document.getElementById('saved_body');
   const summary = document.getElementById('saved_summary');
@@ -865,7 +889,7 @@ function renderSaved(){
     : `${totals.total} saved · no results entered yet, so there is nothing to score.`;
 
   if(!state.rows.length){
-    body.innerHTML = '<tr><td colspan="8" class="mini">Nothing saved yet. Calculate a match above and press “Save prediction”.</td></tr>';
+    body.innerHTML = '<tr><td colspan="9" class="mini">Nothing saved yet. Calculate a match above and press “Save prediction”.</td></tr>';
     return;
   }
 
@@ -878,6 +902,7 @@ function renderSaved(){
       <td>${marketCell(row)}</td>
       <td class="nowrap"><div class="mini">O2.5 ${Number(row.probabilities.over25).toFixed(1)}% · U2.5 ${Number(row.probabilities.under25).toFixed(1)}%</div></td>
       <td class="nowrap"><div class="mini">${Number(row.probabilities.btts).toFixed(1)}%</div></td>
+      <td class="nowrap">${scorelinesCell(row)}</td>
       <td class="nowrap">${scoreCell(row)}</td>
       <td>${marksCell(row)}</td>
       <td>${actionsCell(row)}</td>

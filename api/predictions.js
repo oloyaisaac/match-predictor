@@ -21,6 +21,7 @@ const TABLE = 'match_predictions';
 const MAX_BODY = 8000;
 const NAME_MAX = 60;
 const LIST_DEFAULT = 200;
+const SCORELINES_KEPT = 6;   // the scorelines a saved row remembers
 const LIST_MAX = 500;
 const TIMEOUT_MS = 10000;
 const TOKEN = /^[A-Za-z0-9_-]{16,80}$/;
@@ -214,6 +215,9 @@ function toPublic(row, ownerHash) {
     league: row.league,
     expectedHome: Number(row.expected_home),
     expectedAway: Number(row.expected_away),
+    // Rows saved before the column existed have none; the page derives them from the expected
+    // goals in that case, so an old row still shows the score it was pointing at.
+    scorelines: Array.isArray(row.scorelines) ? row.scorelines : null,
     probabilities,
     homeScore: row.home_score === null || row.home_score === undefined ? null : Number(row.home_score),
     awayScore: row.away_score === null || row.away_score === undefined ? null : Number(row.away_score),
@@ -233,6 +237,10 @@ function storedRow({ home, away, matchDate, league, inputs, model, ownerHash, pr
     inputs,
     expected_home: Number(model.lambdaHome.toFixed(2)),
     expected_away: Number(model.lambdaAway.toFixed(2)),
+    scorelines: Array.isArray(model.grid)
+      ? Predictor.topScorelines(model.grid, SCORELINES_KEPT)
+        .map(spot => ({ home: spot.home, away: spot.away, p: Number(spot.p.toFixed(4)) }))
+      : null,
     owner_hash: ownerHash,
     fingerprint: fingerprint(home, away, matchDate, league, inputs)
   };

@@ -302,3 +302,33 @@ test('the venue mode travels with the numbers and is recomputed the same way', a
   assert.equal(stored.inputs.venueSplit, true, 'the saved record keeps the mode it was made in');
   assert.equal(res.body.prediction.inputs.venueSplit, true);
 });
+
+test('a saved prediction remembers the scorelines it was showing', async () => {
+  const { db, handler } = setup();
+  const model = Predictor.compute(INPUTS);
+  const res = await send(handler, { method: 'POST', body: saveBody() });
+  assert.equal(res.code, 201);
+  const stored = db.rows[0].scorelines;
+  assert.equal(stored.length, 6, 'the six most likely scorelines');
+  assert.deepEqual(stored, Predictor.topScorelines(model.grid, 6).map(spot => ({
+    home: spot.home, away: spot.away, p: Number(spot.p.toFixed(4))
+  })));
+  for (let i = 1; i < stored.length; i++) assert.ok(stored[i - 1].p >= stored[i].p);
+  assert.deepEqual(res.body.prediction.scorelines, stored, 'and the page gets them back');
+
+  // A row saved before the column existed has no scorelines; the page derives them itself.
+  const legacy = await send(handler, { method: 'GET' });
+  assert.equal(legacy.code, 200);
+  assert.ok(Array.isArray(legacy.body.predictions[0].scorelines));
+});
+
+test('a row saved before the scorelines column still reads cleanly', () => {
+  const old = api.toPublic({
+    id: 7, created_at: '2026-11-20T10:00:00.000Z', home_team: 'Old', away_team: 'Row', match_date: null,
+    league: null, expected_home: 1.5, expected_away: 1.2, inputs: INPUTS,
+    p_home: 40, p_draw: 27, p_away: 33, p_1x: 67, p_x2: 60, p_12: 73,
+    p_over25: 55, p_under25: 45, p_btts: 52, home_score: null, away_score: null
+  }, null);
+  assert.equal(old.scorelines, null, 'no column, no scorelines — the page derives them');
+  assert.equal(old.expectedHome, 1.5);
+});

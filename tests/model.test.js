@@ -126,3 +126,19 @@ test('the input checks catch the mistakes that quietly wreck a prediction', () =
   // It never blocks the prediction: unusable numbers are the validator's job, not this one's.
   assert.deepEqual(Predictor.sanity({ ...DEFAULT, h_xg: 99 }), []);
 });
+
+test('the scorelines a saved row keeps are the ones the page showed', () => {
+  const model = Predictor.compute(DEFAULT);
+  const lines = Predictor.scorelines(model.lambdaHome, model.lambdaAway, 6);
+  assert.equal(lines.length, 6);
+  assert.deepEqual(lines, Predictor.topScorelines(model.grid, 6).map(spot => ({
+    home: spot.home, away: spot.away, p: Number(spot.p.toFixed(4))
+  })), 'derived lines match the matrix exactly');
+  for (let i = 1; i < lines.length; i++) assert.ok(lines[i - 1].p >= lines[i].p, 'most likely first');
+  assert.ok(lines[0].p < 0.5 && lines[0].p > 0.01);
+  // Two evenly matched, low-scoring sides: 1-1 should be the favourite.
+  const even = Predictor.compute({ ...AVERAGE, h_xg: 1.2, h_xgot: 1.15, a_xg: 1.2, a_xgot: 1.15 });
+  const favourites = Predictor.scorelines(even.lambdaHome, even.lambdaAway, 3);
+  assert.deepEqual([favourites[0].home, favourites[0].away], [1, 1]);
+  assert.deepEqual(Predictor.scorelines(0, 1.5, 3), [], 'unusable expected goals give nothing');
+});

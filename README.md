@@ -148,13 +148,25 @@ happened — so the next time 80.5% appears you can see how the last 80.5% went.
 - the two team names, plus an optional match date and league;
 - all 16 inputs (10 team stats, 5 league averages, the matches sampled);
 - both expected-goal values;
+- the **six most likely scorelines** with their probabilities, so an old row can always show the
+  score it was pointing at;
 - the nine percentages the page shows: home / draw / away, 1X, X2, 12, over 2.5, under 2.5, both teams to score;
 - once the match is played, the real score and the time it was entered — and therefore a hit or a miss
   for every one of those markets.
 
+Rows saved before the scoreline column existed have none stored: the page derives them from
+the row's own stored expected goals with the same matrix, so no saved match is ever blank there.
+
 The browser sends only the raw inputs. `api/predictions.js` recomputes the model with `predictor.js`
 (the same file the page uses) before storing anything, so a saved row can never hold percentages the page
 did not show. Saving the identical prediction twice updates the existing row instead of duplicating it.
+
+### The saved list
+
+One row per saved match: date, the two teams, the 1X2 pick, Over/Under 2.5, BTTS, the **most
+likely scorelines** (top two, with their percentages), the real score once you enter it, and a
+tick or cross per market group. “▸ Inputs, prediction & history” opens the full record,
+including the six most likely scorelines.
 
 ### The point: "the same percentage, last time"
 
