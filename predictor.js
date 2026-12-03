@@ -140,6 +140,36 @@ function sanity(values) {
   return problems;
 }
 
+// Enough of both Poisson tails for accurate win/draw/loss and top scores, with the Dixon-Coles
+// correction applied to the four low scorelines and the whole matrix renormalised.
+function scoreMatrix(lh, la) {
+  const maxLambda = Math.max(lh, la);
+  const maxGoals = Math.ceil(maxLambda + 12 * Math.sqrt(maxLambda) + 20);
+  const homePoisson = Array.from({ length: maxGoals + 1 }, (_, i) => poisson(i, lh));
+  const awayPoisson = Array.from({ length: maxGoals + 1 }, (_, j) => poisson(j, la));
+  const tau = (i, j) => {
+    if (i === 0 && j === 0) return 1 - lh * la * DC_RHO;
+    if (i === 0 && j === 1) return 1 + lh * DC_RHO;
+    if (i === 1 && j === 0) return 1 + la * DC_RHO;
+    if (i === 1 && j === 1) return 1 - DC_RHO;
+    return 1;
+  };
+  const grid = [];
+  let mass = 0;
+  for (let i = 0; i <= maxGoals; i++) {
+    grid[i] = [];
+    for (let j = 0; j <= maxGoals; j++) {
+      const p = homePoisson[i] * awayPoisson[j] * tau(i, j);
+      grid[i][j] = p;
+      mass += p;
+    }
+  }
+  for (let i = 0; i <= maxGoals; i++) {
+    for (let j = 0; j <= maxGoals; j++) grid[i][j] /= mass;
+  }
+  return { grid, maxGoals };
+}
+
 const LIMIT_MESSAGE = 'These inputs produce more than 20 expected goals for a team. Check the team stats and league averages.';
 
 // The whole prediction. Returns { error } for unusable inputs, otherwise the expected goals,
@@ -187,38 +217,12 @@ function compute(values) {
 
   if (!Number.isFinite(lh) || !Number.isFinite(la) || lh > 20 || la > 20) return { error: LIMIT_MESSAGE };
 
-  // Include enough of both Poisson tails for accurate win/draw/loss and top scores.
-  const maxLambda = Math.max(lh, la);
-  const maxGoals = Math.ceil(maxLambda + 12 * Math.sqrt(maxLambda) + 20);
-  const homePoisson = Array.from({ length: maxGoals + 1 }, (_, i) => poisson(i, lh));
-  const awayPoisson = Array.from({ length: maxGoals + 1 }, (_, j) => poisson(j, la));
-
-  // Dixon-Coles: nudge the four low scorelines, then renormalise so the matrix still sums to 1.
-  // tau > 1 makes 0-0 and 1-1 more likely than independent Poisson says, which is what real
-  // scorelines do (and what the draw market needs).
-  const tau = (i, j) => {
-    if (i === 0 && j === 0) return 1 - lh * la * DC_RHO;
-    if (i === 0 && j === 1) return 1 + lh * DC_RHO;
-    if (i === 1 && j === 0) return 1 + la * DC_RHO;
-    if (i === 1 && j === 1) return 1 - DC_RHO;
-    return 1;
-  };
-
-  const grid = [];
-  let mass = 0;
-  for (let i = 0; i <= maxGoals; i++) {
-    grid[i] = [];
-    for (let j = 0; j <= maxGoals; j++) {
-      const p = homePoisson[i] * awayPoisson[j] * tau(i, j);
-      grid[i][j] = p;
-      mass += p;
-    }
-  }
+  // The scoreline matrix, and every market read off it.
+  const { grid, maxGoals } = scoreMatrix(lh, la);
   let pH = 0, pD = 0, pA = 0, pO25 = 0, pBTTS = 0;
   for (let i = 0; i <= maxGoals; i++) {
     for (let j = 0; j <= maxGoals; j++) {
-      const p = grid[i][j] / mass;
-      grid[i][j] = p;
+      const p = grid[i][j];
       if (i > j) pH += p; else if (i === j) pD += p; else pA += p;
       if (i + j >= 3) pO25 += p;
       if (i > 0 && j > 0) pBTTS += p;
@@ -246,6 +250,18 @@ function compute(values) {
   };
 }
 
+// The most likely scorelines for two expected-goal numbers, using the same matrix (and the same
+// low-score correction) as the page. Saved rows keep these, so an old prediction can always show
+// the score it was pointing at — and rows saved before the column existed can still be derived
+// from their stored expected goals.
+function scorelines(lh, la, count) {
+  const n = Number.isInteger(count) && count > 0 ? count : 6;
+  const home = Number(lh), away = Number(la);
+  if (!Number.isFinite(home) || !Number.isFinite(away) || home <= 0 || away <= 0 || home > 20 || away > 20) return [];
+  return topScorelines(scoreMatrix(home, away).grid, n)
+    .map(spot => ({ home: spot.home, away: spot.away, p: Number(spot.p.toFixed(4)) }));
+}
+
 // Top scorelines, most likely first.
 function topScorelines(grid, count) {
   const flat = [];
@@ -257,7 +273,7 @@ function topScorelines(grid, count) {
 const api = {
   HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
   FIELDS, LIMIT_MESSAGE,
-  validate, sanity, compute, topScorelines, poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
+  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictor = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
