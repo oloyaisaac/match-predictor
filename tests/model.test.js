@@ -142,3 +142,24 @@ test('the scorelines a saved row keeps are the ones the page showed', () => {
   assert.deepEqual([favourites[0].home, favourites[0].away], [1, 1]);
   assert.deepEqual(Predictor.scorelines(0, 1.5, 3), [], 'unusable expected goals give nothing');
 });
+
+test('the price gate asks 100 / percentage and nothing else', () => {
+  // 1 / p is the price at which the bet breaks even; the page prints it as "Needs".
+  assert.ok(Math.abs(Predictor.fairPrice(0.112) - 8.9286) < 1e-3);
+  assert.ok(Math.abs(Predictor.fairPrice(0.25) - 4) < 1e-12);
+  assert.equal(Predictor.fairPrice(0), Infinity, 'no probability, no price');
+  assert.equal(Predictor.fairPrice('abc'), Infinity);
+});
+
+test('a price above the fair one passes, a price below it fails, and the edge is p x price - 1', () => {
+  const above = Predictor.gate(0.112, 9);
+  assert.equal(above.pass, true);
+  assert.ok(Math.abs(above.ev - (0.112 * 9 - 1)) < 1e-12, 'edge is p*o - 1, not the margin over fair');
+  const below = Predictor.gate(0.112, 6);
+  assert.equal(below.pass, false);
+  assert.ok(below.ev < -0.3, `a 6.00 on an 11.2% chance is a ${(below.ev * 100).toFixed(0)}% loss`);
+  // Exactly fair passes: the gate is "at least", not "more than".
+  const level = Predictor.gate(0.25, 4);
+  assert.equal(level.pass, true);
+  assert.ok(Math.abs(level.ev) < 1e-12);
+});

@@ -270,10 +270,30 @@ function topScorelines(grid, count) {
   return flat.slice(0, count || 6);
 }
 
+// ---- The price gate ------------------------------------------------------
+// A bet only pays in the long run when the price beats the probability: at 11.2% you need
+// 1 / 0.112 = 8.93 or better. Below that number the same bet loses even when it wins tonight,
+// which is why correct scores — the widest-margin market in football — almost never pass.
+// Keeping the arithmetic here means the page, the tests and any later caller agree on it.
+function fairPrice(p) {
+  const prob = Number(p);
+  return Number.isFinite(prob) && prob > 0 ? 1 / prob : Infinity;
+}
+
+// Judge one price against one modelled probability. Returns null when there is nothing to judge.
+function gate(p, price) {
+  const prob = Number(p), offered = Number(price);
+  if (!Number.isFinite(prob) || prob <= 0 || prob > 1) return null;
+  if (!Number.isFinite(offered) || offered <= 1) return null;
+  const needs = 1 / prob;
+  return { needs, ev: prob * offered - 1, pass: offered >= needs };
+}
+
 const api = {
   HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
   FIELDS, LIMIT_MESSAGE,
-  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
+  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate,
+  poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictor = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
