@@ -83,6 +83,31 @@ settled matches says so rather than pretending. This is the honest answer to "ca
 number?", and it is where the model's weak spots show up first: a price that keeps coming in
 far below what it claims is not an opportunity.
 
+## ✅ What to do with this match (the price gate)
+
+Directly under the six scorelines sits the panel that turns them into a decision. Every row —
+the six correct scores first, then the four grouped markets (the model's favourite result, its
+favourite double chance, the goals line and BTTS) — is shown with three numbers: the model's
+percentage, **Needs**, and a box for the price the shop is offering.
+
+**Needs is 100 ÷ the percentage**, and it is the only arithmetic that decides whether a bet is
+worth taking. An 11.2% scoreline needs **8.93 or better**; at 6.00 the same bet loses roughly a
+third of the stake on every ticket, however the match turns out. Type the price you can get and
+the row turns green (`✓ worth it · +12%`) or red (`✗ short · −33%`), and the banner at the top of
+the panel names the strongest playable price — or says, in as many words, *no bet at these
+prices*.
+
+Why the panel exists: the model's top three scorelines landed in **29.1%** of the saved matches
+against the 28.2% it claimed, so the percentages are honest — but correct-score is the
+widest-margin market in football (20–30%, against 3–5% on a goals line), and the margin is loaded
+hardest onto the popular scores, which are exactly the ones at the top of the list. The panel's
+own note says the same thing on every match: the six together cover about half the outcomes, the
+first one is worth about one match in eight, and the grouped markets below are where a playable
+price usually is.
+
+The arithmetic lives in `predictor.js` as `fairPrice(p)` and `gate(p, price)`, so the page, the
+tests and any future caller agree on it.
+
 ## 🎯 Opponent adjustment & Bayesian shrinkage
 
 No historical database or extra data entry is required — the correction is computed entirely
@@ -322,13 +347,15 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-There are 9 tests: the default prediction sums to 100%, invalid inputs hide the
-results and recover, the scoreline tails are included, team names are escaped,
-negative goals-prevented values still produce valid bars, the defensive index
-responds in both directions and equals 1.00 at league-average inputs, and goals
-prevented accepts its full −50–50 range. Two further tests guard the promises in
-this README: that `index.html` references no external resource, and that it keeps
-a single inline `<script>` (the form the harness can evaluate).
+94 tests across four files. The page-level ones load `index.html` and check what
+it draws: the default prediction sums to 100%, invalid inputs hide the results and
+recover, the scoreline tails are included, team names are escaped, negative
+goals-prevented values still produce valid bars, the defensive index responds in
+both directions and equals 1.00 at league-average inputs, goals prevented accepts
+its full −50–50 range, and the price gate draws six scores plus four grouped
+markets with `needs = 1 / p` on every row. Two further tests guard the promises in
+this README: that `index.html` references no external resource, and that it keeps a
+single inline `<script>` (the form the harness can evaluate).
 
 Run bare `node --test`, or name a file. Node does not accept a directory argument
 (`node --test tests/` fails), which is why the bare form is what CI and

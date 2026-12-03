@@ -147,8 +147,22 @@
   table.worth th, table.worth td{border:1px solid var(--border); padding:5px 8px; text-align:center;}
   table.worth th{background:var(--panel); color:var(--muted); font-weight:600;}
   table.worth td.name, table.worth th.name{text-align:left;}
-  details.report{margin-top:14px; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 14px;}
-  details.report summary{font-weight:600; font-size:.85rem; cursor:pointer;}
+  .gate{margin-top:16px; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:12px 14px;}
+  .gate h3{font-size:.85rem; margin:16px 0 8px;}
+  .gate h3:first-of-type{margin-top:0;}
+  .gate-verdict{border-left:3px solid var(--blue); background:var(--panel); border-radius:8px; padding:9px 13px; font-size:.8rem; line-height:1.55;}
+  .gate-verdict b{color:var(--blue);}
+  .gate-verdict.say-pass{border-left-color:var(--green);}
+  .gate-verdict.say-pass b{color:var(--green);}
+  .gate-verdict.say-fail{border-left-color:#b85c50;}
+  .gate-verdict.say-fail b{color:#ffb4a9;}
+  table.gate-table{margin-top:4px;}
+  table.gate-table input{width:78px; background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:6px; padding:4px 6px; font:inherit; font-size:.75rem; text-align:center;}
+  table.gate-table input:focus{outline:2px solid var(--blue); outline-offset:1px;}
+  table.gate-table td.verdict{white-space:nowrap;}
+  table.gate-table tr.pass td{background:rgba(63,185,80,.08);}
+  table.gate-table tr.fail td{background:rgba(184,92,80,.08);}
+  details.report{margin-top:14px; background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:10px 14px;}  details.report summary{font-weight:600; font-size:.85rem; cursor:pointer;}
   table.report{border-collapse:collapse; width:100%; font-size:.75rem; margin-top:10px;}
   table.report th, table.report td{border:1px solid var(--border); padding:5px 8px; text-align:center;}
   table.report th{background:var(--panel); color:var(--muted); font-weight:600;}
@@ -335,6 +349,30 @@
     <h2 style="margin-top:22px;">🎯 Most likely scorelines</h2>
     <div class="scorelist" id="scorelist"></div>
 
+    <h2 style="margin-top:22px;">✅ What to do with this match</h2>
+    <p class="hint" style="margin-top:0;">A bet only pays if the shop's price beats <b>100 ÷ the percentage</b> — that is the <b>Needs</b> column below. Under it, the same bet loses in the long run even when it wins tonight. Type the price you can actually get and this panel scores it for you.</p>
+    <div class="gate" id="gate" hidden>
+      <div class="gate-verdict" id="gate_verdict" role="status" aria-live="polite"></div>
+
+      <h3>Correct scores — the six most likely</h3>
+      <div style="overflow-x:auto;">
+        <table class="worth gate-table">
+          <thead><tr><th class="name">Score</th><th>Model</th><th>Needs</th><th>Your price</th><th>Verdict</th></tr></thead>
+          <tbody id="gate_scores"></tbody>
+        </table>
+      </div>
+      <p class="hint" id="gate_scores_note"></p>
+
+      <h3>Same match, cheaper markets</h3>
+      <div style="overflow-x:auto;">
+        <table class="worth gate-table">
+          <thead><tr><th class="name">Market</th><th>Model</th><th>Needs</th><th>Your price</th><th>Verdict</th></tr></thead>
+          <tbody id="gate_markets"></tbody>
+        </table>
+      </div>
+      <p class="hint" id="gate_markets_note"></p>
+    </div>
+
     <h2 style="margin-top:22px;">🔢 Score probability matrix (%)</h2>
     <div style="overflow-x:auto;"><table class="matrix" id="matrix"></table></div>
 
@@ -510,6 +548,138 @@ function renderWorth(probabilities){
     + 'A band needs ' + 3 + ' settled matches before it is worth reading; below that it is one or two results.';
 }
 
+// ---- The price gate: what to do with the numbers above -------------------
+// Nothing here changes a prediction — it judges prices. A bet is worth taking only when the
+// price beats 100 / percentage (Predictor.gate), so the panel scores each line against the
+// number it needs and says plainly whether to play it. It sits under the scorelines because
+// that is the point where "1-1, 11.2%" turns into a decision.
+let gateRows = [];       // {key, label, p, kind} for the match on screen, in table order
+const gatePrices = {};   // key -> the price the visitor typed; survives a recompute
+
+function gateNeeds(p){
+  const needs = Predictor.fairPrice(p);
+  return Number.isFinite(needs) ? needs.toFixed(2) : '–';
+}
+
+function gateVerdictCell(p, key){
+  const judged = Predictor.gate(p, gatePrices[key]);
+  if(!judged) return '<span class="mini">type a price</span>';
+  const ev = judged.ev * 100;
+  return judged.pass
+    ? `<span class="hit">✓ worth it · ${ev >= 0 ? '+' : ''}${ev.toFixed(0)}%</span>`
+    : `<span class="miss">✗ short · ${ev.toFixed(0)}%</span>`;
+}
+
+function gateRowHTML(row){
+  const price = gatePrices[row.key];
+  return `<tr data-key="${row.key}">`
+    + `<td class="name">${escapeHTML(row.label)}</td>`
+    + `<td>${(row.p * 100).toFixed(1)}%</td>`
+    + `<td>${gateNeeds(row.p)}</td>`
+    + `<td><input type="number" inputmode="decimal" step="0.01" min="1" data-key="${row.key}"`
+    + ` value="${price === undefined ? '' : price}" aria-label="the price you can get for ${escapeHTML(row.label)}"></td>`
+    + `<td class="verdict" id="gate_v_${row.key}">${gateVerdictCell(row.p, row.key)}</td></tr>`;
+}
+
+// Re-score every row against the prices that have been typed, and put the verdict on top.
+function refreshGate(){
+  let judged = 0, best = null;
+  for(const row of gateRows){
+    const cell = document.getElementById('gate_v_' + row.key);
+    const judgedRow = Predictor.gate(row.p, gatePrices[row.key]);
+    if(cell){
+      cell.innerHTML = gateVerdictCell(row.p, row.key);
+      const tr = cell.parentElement;
+      if(tr) { tr.classList.toggle('pass', !!judgedRow && judgedRow.pass); tr.classList.toggle('fail', !!judgedRow && !judgedRow.pass); }
+    }
+    if(!judgedRow) continue;
+    judged++;
+    if(judgedRow.pass && (!best || judgedRow.ev > best.judged.ev)) best = { row, judged: judgedRow };
+  }
+
+  const box = document.getElementById('gate_verdict');
+  if(!box) return;
+  box.classList.remove('say-pass', 'say-fail');
+  if(best){
+    box.classList.add('say-pass');
+    const others = judged > 1 ? ` It is the strongest of the ${judged} prices you typed; anything else on this match is below the line or worth less.` : '';
+    box.innerHTML = `<b>Play it: ${escapeHTML(best.row.label)} at ${gatePrices[best.row.key].toFixed(2)}.</b> `
+      + `The model says it is worth ${gateNeeds(best.row.p)}, so this price pays ${(best.judged.ev * 100).toFixed(0)}% more than the chance is worth.${others}`;
+    return;
+  }
+  if(judged){
+    box.classList.add('say-fail');
+    box.innerHTML = '<b>No bet at these prices.</b> Every price you typed is under the Needs column, so the shop is paying less than the chance is worth — a losing bet even on the night it lands. '
+      + 'Either find a bigger price or leave the match alone.';
+    return;
+  }
+  const first = gateRows.find(row => row.kind === 'score');
+  const grouped = gateRows.filter(row => row.kind === 'market').sort((a, b) => b.p - a.p)[0];
+  box.innerHTML = '<b>Type the prices you can get.</b> '
+    + (first ? `The most likely correct score needs ${gateNeeds(first.p)} and shops usually pay 5–7 for it, so expect the six to fail this test. ` : '')
+    + (grouped ? `The strongest grouped bet in this match is <b>${escapeHTML(grouped.label)}</b>, which needs ${gateNeeds(grouped.p)}.` : '');
+}
+
+function renderGate(model, probs){
+  const wrap = document.getElementById('gate');
+  const scoresBody = document.getElementById('gate_scores');
+  const marketsBody = document.getElementById('gate_markets');
+  if(!wrap || !scoresBody || !marketsBody) return;
+  if(!model || model.error || !probs){ wrap.hidden = true; gateRows = []; return; }
+
+  const hName = document.getElementById('h_name').value || 'Home';
+  const aName = document.getElementById('a_name').value || 'Away';
+
+  gateRows = Predictor.topScorelines(model.grid, 6).map(s => ({
+    key: 'score_' + s.home + '_' + s.away, label: s.home + '–' + s.away, p: s.p, kind: 'score'
+  }));
+
+  // The same grid, grouped into the markets that carry a normal margin. Only the side the
+  // model prefers is shown — the other side is the same bet at a worse price.
+  const sides = [['home', hName + ' win'], ['draw', 'Draw'], ['away', aName + ' win']];
+  const side = sides.reduce((x, y) => (probs[y[0]] > probs[x[0]] ? y : x));
+  const dc = probs.homeOrDraw >= probs.awayOrDraw
+    ? { key: 'dc_1x', label: '1X (home or draw)', p: probs.homeOrDraw }
+    : { key: 'dc_x2', label: 'X2 (away or draw)', p: probs.awayOrDraw };
+  const goals = probs.over25 >= probs.under25
+    ? { key: 'ou_over', label: 'Over 2.5 goals', p: probs.over25 }
+    : { key: 'ou_under', label: 'Under 2.5 goals', p: probs.under25 };
+  const btts = probs.btts >= 0.5
+    ? { key: 'btts_yes', label: 'Both teams to score — yes', p: probs.btts }
+    : { key: 'btts_no', label: 'Both teams to score — no', p: 1 - probs.btts };
+
+  gateRows = gateRows.concat([
+    { key: 'res_' + side[0], label: side[1], p: probs[side[0]], kind: 'market' },
+    { ...dc, kind: 'market' }, { ...goals, kind: 'market' }, { ...btts, kind: 'market' }
+  ]);
+
+  const scoreRows = gateRows.filter(row => row.kind === 'score');
+  scoresBody.innerHTML = scoreRows.map(gateRowHTML).join('');
+  marketsBody.innerHTML = gateRows.filter(row => row.kind === 'market').map(gateRowHTML).join('');
+
+  const coverage = scoreRows.reduce((total, row) => total + row.p, 0);
+  const oneIn = scoreRows.length && scoreRows[0].p > 0 ? Math.round(1 / scoreRows[0].p) : 0;
+  document.getElementById('gate_scores_note').textContent =
+    `The six together cover ${(coverage * 100).toFixed(0)}% of all outcomes, and even the first one is only about one match in ${oneIn}. `
+    + 'Correct-score prices carry the widest margin in football, and it is loaded hardest on the popular scores — exactly the ones at the top of this list.';
+  document.getElementById('gate_markets_note').textContent =
+    'Read off the same grid as the six scores, but grouped: a margin closer to 5% than 25%, and each one covers most of the matches. '
+    + 'When the scoreline prices fail the gate, a playable price is usually here.';
+
+  wrap.hidden = false;
+  refreshGate();
+}
+
+// One listener for every price box: typing re-scores that row and the verdict above.
+document.getElementById('gate').addEventListener('input', event => {
+  const input = event.target.closest('input[data-key]');
+  if(!input) return;
+  const value = Number(input.value);
+  if(Number.isFinite(value) && value > 1) gatePrices[input.dataset.key] = value;
+  else delete gatePrices[input.dataset.key];
+  refreshGate();
+});
+
 function calc(){
   const errorBox = document.getElementById("validation_error");
   const values = readValues();
@@ -521,6 +691,7 @@ function calc(){
     renderSanity(values);
     renderHistory(null);
     renderWorth(null);
+    renderGate(null, null);
     updateSaveState();
     return;
   }
@@ -557,6 +728,9 @@ function calc(){
 
   document.getElementById("scorelist").innerHTML = Predictor.topScorelines(model.grid, 6)
     .map(s=>`<div class="scorechip"><b>${s.home}–${s.away}</b> &nbsp;${pct(s.p)}</div>`).join("");
+
+  // The price gate sits directly under the scorelines: same numbers, read as "what to do".
+  renderGate(model, probs);
 
   const SHOW=6;
   let html="<tr><th>"+escapeHTML(hName)+" \\ "+escapeHTML(aName)+"</th>";

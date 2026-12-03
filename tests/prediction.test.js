@@ -12,8 +12,14 @@ function app() {
     elements[match[1]] = { value: value ? value[1] : '', style: {}, addEventListener() {} };
   }
   const panels = { '.adj-card': {}, '.results': {} };
+  // Anything the page touches but has not drawn yet: enough of an element to be written to.
+  const blank = () => ({
+    style: {}, textContent: '', innerHTML: '', hidden: false, value: '', parentElement: null,
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener() {}
+  });
   const document = {
-    getElementById(id) { return elements[id] ||= { style: {} }; },
+    getElementById(id) { return elements[id] ||= blank(); },
     querySelector(selector) { return panels[selector]; },
     querySelectorAll() { return []; }
   };
@@ -131,4 +137,21 @@ test('league-average defensive inputs give an index of one', () => {
   e.h_dw.value = e.lg_dw.value;
   calc();
   assert.equal(e.def_idx_h.textContent, '1.0000');
+});
+
+test('the price gate draws the six scores and four grouped markets, each with the price it needs', () => {
+  const { elements: e } = app();
+  const scores = e.gate_scores.innerHTML;
+  const markets = e.gate_markets.innerHTML;
+  assert.equal((scores.match(/<tr data-key="score_\d+_\d+"/g) || []).length, 6, 'six scorelines');
+  assert.equal((scores.match(/<input[^>]+data-key="score_/g) || []).length, 6, 'a price box on every one');
+  assert.equal((markets.match(/<tr data-key="(res|dc|ou|btts)_/g) || []).length, 4, 'one result, one double chance, one goals line, BTTS');
+  // "Needs" is 100 / percentage, printed to two decimals: check the first row against its own percentage.
+  const first = scores.match(/<td class="name">[\d–]+<\/td><td>([\d.]+)%<\/td><td>([\d.]+)<\/td>/);
+  assert.ok(first, 'the row prints a percentage and the price it needs next to it');
+  const p = Number(first[1]) / 100;
+  // The percentage is printed to one decimal, so the check allows for that rounding.
+  assert.ok(Math.abs(Number(first[2]) - 1 / p) < 0.06, 'needs is 1 / p');
+  assert.match(e.gate_verdict.innerHTML, /Type the prices you can get/);
+  assert.equal(e.gate.hidden, false, 'the panel is shown whenever there is a prediction');
 });
