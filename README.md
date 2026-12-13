@@ -370,6 +370,29 @@ What this changed, measured on the 94 settled matches that existed when it was b
 | Over 2.5: said vs happened | 62.7% vs 60.6% | 58.6% vs 60.6%, corrected to ~59.3% |
 | Draw, average over those matches | 22.1% | 24.8% (real leagues sit at 25–27%) |
 
+### Does any of this beat the market? (the odds backtest)
+
+Run over **101,523 matches** in 22 divisions across 11 countries, 2002–2021, against the real
+closing prices in football-data.co.uk's free season files — `scripts/backtest-odds.js`, and
+`reports/odds-backtest.md` for the full write-up. The model runs through the same
+`Predictor.compute()` the page uses, fed goals in place of xG because nobody has xG for 2002.
+
+| | Model | Closing line |
+|---|---|---|
+| Log loss | 1.0544 | **1.0128** |
+| Top pick lands | 45.9% | **49.4%** |
+
+- Every betting strategy tested lost money: the model favourite −3.0% at the best price, the
+  "value beats price by 5%" rule −6.0% (−7.3% on draws alone), Over 2.5 −2.5%.
+- **Shopping for the price is the only thing that measured positive:** the same picks paid −5.4% at
+  Bet365, −5.3% at the market average, and −1.8% at the best price across bookmakers. About 3.5
+  points, on 101,523 bets.
+- The three-way probabilities are well calibrated (said 33.9%, happened 33.9%); the draw column runs
+  ~1.4 points hot; goal totals are unbiased on average but compressed at the tails (called 27% for
+  Over 2.5, happened 40%).
+- Correct-score prices are not in those files, so the scoreline gate itself is arithmetic, not
+  backtested. What the backtest does support is the habit behind it: never take a short price.
+
 ### Settling a matchday from one paste
 
 Recording results one row at a time is the last piece of typing the tool asks for, so the saved
@@ -475,7 +498,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-111 tests across six files. The page-level ones load `index.html` and check what
+114 tests across seven files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
