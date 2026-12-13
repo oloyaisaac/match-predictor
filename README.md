@@ -54,6 +54,26 @@ Short answer: not a free, official one. This is worth knowing before buying anyt
 So the honest options are a paid licensed feed wired into the API, or the paste box above. The
 paste box costs nothing and keeps the tool within the terms of the site it reads from.
 
+**What about `api-anything`?** Tested (v0.7.0) and not used, for reasons that are worth writing down
+because "just learn the site's API" comes up a lot:
+
+- It is a **traffic recorder with a browser attached** — `playwright-core` plus `learn`/`capture`,
+  driving a real Chromium while you are logged in, then replaying what it saw. Nothing about that
+  reaches past the key: for FootyStats the endpoints are already documented and already called with
+  plain `fetch`, and the gate is the paid subscription, not the plumbing.
+- For Sofascore it would be the same bypass this page refuses to write, done by a third party on
+  our behalf. It records the site's own internal calls — that is the thing their Terms of Use
+  forbid, whoever presses the button.
+- It cannot run where this app runs: `playwright-core` ships no browser (`Executable doesn't exist
+  at ~/.cache/ms-playwright/chromium_headless_shell-…`), and its learned operations live in
+  `~/.api-anything` on whichever machine did the learning. A serverless function has neither a
+  browser nor that directory.
+
+Where it *would* earn its place: a site with a legitimate free web UI, no docs, and an account you
+hold — run `api-anything learn`, then `api-anything export <site>` / `client <site> --out code.js`,
+and commit the plain `fetch` code it emits. That has to happen on your own machine, signed in as
+you; paste the export here and it can be wired in like the FootyStats endpoint.
+
 ### ⬇ The FootyStats button
 
 The page can take xG straight from FootyStats, which is the one licensed feed wired in so far.
@@ -350,6 +370,29 @@ What this changed, measured on the 94 settled matches that existed when it was b
 | Over 2.5: said vs happened | 62.7% vs 60.6% | 58.6% vs 60.6%, corrected to ~59.3% |
 | Draw, average over those matches | 22.1% | 24.8% (real leagues sit at 25–27%) |
 
+### Does any of this beat the market? (the odds backtest)
+
+Run over **101,523 matches** in 22 divisions across 11 countries, 2002–2021, against the real
+closing prices in football-data.co.uk's free season files — `scripts/backtest-odds.js`, and
+`reports/odds-backtest.md` for the full write-up. The model runs through the same
+`Predictor.compute()` the page uses, fed goals in place of xG because nobody has xG for 2002.
+
+| | Model | Closing line |
+|---|---|---|
+| Log loss | 1.0544 | **1.0128** |
+| Top pick lands | 45.9% | **49.4%** |
+
+- Every betting strategy tested lost money: the model favourite −3.0% at the best price, the
+  "value beats price by 5%" rule −6.0% (−7.3% on draws alone), Over 2.5 −2.5%.
+- **Shopping for the price is the only thing that measured positive:** the same picks paid −5.4% at
+  Bet365, −5.3% at the market average, and −1.8% at the best price across bookmakers. About 3.5
+  points, on 101,523 bets.
+- The three-way probabilities are well calibrated (said 33.9%, happened 33.9%); the draw column runs
+  ~1.4 points hot; goal totals are unbiased on average but compressed at the tails (called 27% for
+  Over 2.5, happened 40%).
+- Correct-score prices are not in those files, so the scoreline gate itself is arithmetic, not
+  backtested. What the backtest does support is the habit behind it: never take a short price.
+
 ### Settling a matchday from one paste
 
 Recording results one row at a time is the last piece of typing the tool asks for, so the saved
@@ -455,7 +498,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-111 tests across six files. The page-level ones load `index.html` and check what
+114 tests across seven files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in

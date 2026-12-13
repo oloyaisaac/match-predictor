@@ -368,6 +368,10 @@
       <div class="stat"><div class="v" id="st_u25">–</div><div class="l">Under 2.5 goals</div><div class="odds" id="od_u25"></div></div>
       <div class="stat"><div class="v" id="st_btts">–</div><div class="l">Both teams to score</div><div class="odds" id="od_btts"></div></div>
     </div>
+    <p class="hint">Goal totals are modelled as independent Poisson, which flattens the extremes:
+      across 101,523 backtested matches the model called 27% for Over 2.5 when it happened 40% of the
+      time. Trust Over/Under and BTTS near 50%; past about 65% the model is exaggerating, below
+      about 35% it is under-calling.</p>
 
     <div class="worth" id="worth" hidden>
       <h3>🎯 What these exact prices have been worth</h3>
