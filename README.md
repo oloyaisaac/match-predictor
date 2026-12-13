@@ -54,6 +54,39 @@ Short answer: not a free, official one. This is worth knowing before buying anyt
 So the honest options are a paid licensed feed wired into the API, or the paste box above. The
 paste box costs nothing and keeps the tool within the terms of the site it reads from.
 
+### ⬇ The FootyStats button
+
+The page can take xG straight from FootyStats, which is the one licensed feed wired in so far.
+Press **⬇ Fill xG from FootyStats**, above the team cards, and:
+
+- both team names (and the match date, if you set one) are sent to this site's own
+  `/api/footystats` endpoint;
+- that endpoint runs on the server, holds `FOOTYSTATS_API_KEY`, looks the fixture up in that day's
+  matches, and reads each club's last-6 xG average (`xg_for_avg_overall`, or the home/away split
+  when *venue-specific mode* is ticked);
+- the two xG boxes fill, **`Matches sampled`** is set to 6 to match the sample the feed used, and
+  the prediction redraws.
+
+What it will not do is pretend. xGOT, xA, goals prevented and duels won are not in FootyStats, so
+they are named in the message ("Still to type: xGOT, xA, goals prevented, duels won") and left
+exactly as they were. With no key configured the button says so and tells you where to put it —
+`FOOTYSTATS_API_KEY` in Vercel → Settings → Environment Variables — rather than failing silently.
+An unreachable API and a fixture that is not there are reported as different things.
+
+Two details worth knowing:
+
+- Names are matched strictly on purpose. `Levante` finds `Levante UD`, and `H.Be'er Sheva` finds
+  `Hapoel Be'er Sheva`, but `Manchester United` never pairs with `Manchester City` — a wrong
+  fixture would silently fill the card with another club's xG, which is worse than no answer.
+- Responses are cached for five minutes inside the function, because the cheapest FootyStats
+  plans allow 180 requests an hour.
+
+**What FootyStats costs:** their tutorial says API access needs a subscription starting at
+**£29.99 per month**; the package comparison lists tiers by request limit (180 / 1,800 / 3,600 /
+4,500 per hour) and by how many leagues you can select, and you pick your leagues in the account
+page. Every endpoint can be tried first with `key=example`, which serves English Premier League
+2018/19 data — enough to see the field names before paying.
+
 **Can the page fetch the numbers itself?** No — and it deliberately never tries. Fetching them
 means calling Sofascore's internal endpoints from a server: undocumented, protected against
 automated access, against their terms, and revocable at any moment without notice — a dependency
@@ -390,15 +423,17 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-97 tests across four files. The page-level ones load `index.html` and check what
+106 tests across five files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
 both directions and equals 1.00 at league-average inputs, goals prevented accepts
 its full −50–50 range, the price gate draws six scores plus four grouped markets
-with `needs = 1 / p` on every row, and a pasted Sofascore line is parsed into the
-five numbers (including `xG` vs `xGOT`, decimal commas, a negative goals prevented,
-and a two-team block split by the team names). Two further tests guard the promises in
+with `needs = 1 / p` on every row, a pasted Sofascore line is parsed into the five
+numbers (including `xG` vs `xGOT`, decimal commas, a negative goals prevented, and a
+two-team block split by the team names), and the FootyStats endpoint answers
+correctly with no key, with a bad request, with a fixture that is not there, with an
+API that is down, and from its own five-minute cache. Two further tests guard the promises in
 this README: that `index.html` references no external resource, and that it keeps a
 single inline `<script>` (the form the harness can evaluate).
 
