@@ -325,6 +325,88 @@ function parseStatsForTeams(text, homeName, awayName) {
   };
 }
 
+// ---- Matching club names, and reading a list of scores --------------------
+// Two things need to decide "is this the same club?": pairing a pasted scoreline with a saved row,
+// and pairing a FootyStats fixture with the names typed on the page. One rule set, used by both.
+// Strict on purpose — "Levante" pairs with "Levante UD" and "H.Be'er Sheva" with "Hapoel Be'er
+// Sheva", but "Manchester United" never pairs with "Manchester City". A wrong pairing writes the
+// wrong data into a row, which is worse than no pairing at all.
+const NAME_STOPWORDS = new Set(['de', 'of', 'the', 'and', 'do', 'da', 'del', 'los', 'las']);
+
+function normaliseName(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\b(fc|cf|sc|ac|afc|club|calcio|ss|us|as|sv|fk|bk|if)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function teamsMatch(a, b) {
+  const x = normaliseName(a), y = normaliseName(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  if (x.includes(y) || y.includes(x)) return true;       // "levante" inside "levante ud"
+  const words = x.split(' ').filter(word => word.length >= 2 && !NAME_STOPWORDS.has(word));
+  const other = y.split(' ').filter(word => word.length >= 2 && !NAME_STOPWORDS.has(word));
+  return other.filter(word => words.includes(word)).length >= 2;
+}
+
+// "Mantova 2-1 Palermo", "Mantova v Palermo 2-1", "13/12 Levante 1 - 1 Racing (FT)" — one per
+// line or separated by semicolons. Anything without a recognisable score is skipped, so a pasted
+// block that also contains a header or blank lines still works.
+function parseResults(text) {
+  const source = String(text === null || text === undefined ? '' : text)
+    .replace(/[\u2013\u2014]/g, '-').replace(/:/g, '-');
+  const found = [];
+  for (const raw of source.split(/\r?\n|;/)) {
+    let line = raw.trim()
+      .replace(/^\d{4}-\d{2}-\d{2}\s+/, '')
+      .replace(/^\d{1,2}[./]\d{1,2}([./]\d{2,4})?\s+/, '')
+      .replace(/\s*\((?:ft|ht|aet|pens?)[^)]*\)\s*$/i, '')
+      .trim();
+    if (!line) continue;
+    let match = line.match(/^(.+?)\s+(?:v|vs|versus|against)\s+(.+?)\s+(\d{1,2})\s*-\s*(\d{1,2})$/i);
+    if (match) {
+      found.push({ home: match[1].trim(), away: match[2].trim(), homeScore: Number(match[3]), awayScore: Number(match[4]) });
+      continue;
+    }
+    match = line.match(/^(.+?)\s+(\d{1,2})\s*-\s*(\d{1,2})\s+(.+)$/);
+    if (match) {
+      found.push({ home: match[1].trim(), away: match[4].trim(), homeScore: Number(match[2]), awayScore: Number(match[3]) });
+    }
+  }
+  return found;
+}
+
+// Line the parsed scores up with the saved rows: straight round, or reversed (the pasted line may
+// list the fixture the other way round, in which case the goals swap with it). Rows that are
+// already settled, or that belong to another browser, are reported instead of written to.
+function pairResults(rows, parsed) {
+  const plan = { pairs: [], already: [], blocked: [], unmatched: [] };
+  const used = new Set();
+  const list = Array.isArray(rows) ? rows : [];
+  for (const entry of Array.isArray(parsed) ? parsed : []) {
+    const straight = list.find(row => !used.has(row.id)
+      && teamsMatch(row.homeTeam, entry.home) && teamsMatch(row.awayTeam, entry.away));
+    const flipped = straight ? null : list.find(row => !used.has(row.id)
+      && teamsMatch(row.homeTeam, entry.away) && teamsMatch(row.awayTeam, entry.home));
+    const row = straight || flipped;
+    if (!row) { plan.unmatched.push(entry); continue; }
+    used.add(row.id);
+    if (row.homeScore !== null && row.homeScore !== undefined) { plan.already.push({ row, entry }); continue; }
+    if (row.mine === false) { plan.blocked.push({ row, entry }); continue; }
+    plan.pairs.push({
+      id: row.id, homeTeam: row.homeTeam, awayTeam: row.awayTeam,
+      homeScore: straight ? entry.homeScore : entry.awayScore,
+      awayScore: straight ? entry.awayScore : entry.homeScore
+    });
+  }
+  return plan;
+}
+
 // ---- The price gate ------------------------------------------------------
 // A bet only pays in the long run when the price beats the probability: at 11.2% you need
 // 1 / 0.112 = 8.93 or better. Below that number the same bet loses even when it wins tonight,
@@ -348,6 +430,7 @@ const api = {
   HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
   FIELDS, LIMIT_MESSAGE,
   validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate, parseStats, parseStatsForTeams,
+  normaliseName, teamsMatch, parseResults, pairResults,
   poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictor = api;
