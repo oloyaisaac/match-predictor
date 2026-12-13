@@ -213,3 +213,34 @@ test('the team split degrades politely: one name, no name, and names full of pun
   assert.deepEqual(Predictor.parseStatsForTeams('MANTOVA xG 1.48 Palermo xG 2.16', 'mantova', ''),
     { home: { xg: 1.48 }, away: {} });
 });
+
+// ---- Saying the draw out loud --------------------------------------------------------------
+// The draw is the model's top pick in about 1 match in 120, so the page states where it stands
+// rather than leaving the visitor to wonder why it never appears as a prediction.
+test('the draw note reports the gap, the fair price and how rare a draw pick is', () => {
+  const note = Predictor.drawNote({ home: 0.462, draw: 0.271, away: 0.267 }, { home: 'Mantova', away: 'Palermo' });
+  assert.match(note, /Draw 27\.1%/);
+  assert.match(note, /19\.1 points behind Mantova/);
+  assert.match(note, /fair price 3\.69/);
+  assert.match(note, /1 match in 120/);
+  assert.doesNotMatch(note, /draw-heavy/);
+});
+
+test('a draw-heavy read is flagged, because that is where the number has moved the right way', () => {
+  const note = Predictor.drawNote({ home: 0.34, draw: 0.323, away: 0.337 }, { home: 'Mantova', away: 'Palermo' });
+  assert.match(note, /1\.7 points behind Mantova/);
+  assert.match(note, /draw-heavy read/);
+  assert.match(note, /29% of the time/);
+});
+
+test('when the draw really is the pick, the note says so instead of apologising for it', () => {
+  const note = Predictor.drawNote({ home: 0.30, draw: 0.38, away: 0.32 }, { home: 'Mantova', away: 'Palermo' });
+  assert.match(note, /Draw is the top pick here at 38\.0%/);
+  assert.match(note, /fair price 2\.63/);
+  assert.doesNotMatch(note, /points behind/);
+});
+
+test('the draw note survives missing names and empty input', () => {
+  assert.match(Predictor.drawNote({ home: 0.44, draw: 0.28, away: 0.28 }), /behind the home side/);
+  assert.equal(Predictor.drawNote(null, null), 'Draw 0.0% — 0.0 points behind the home side, fair price —. A draw is this model\'s top pick in about 1 match in 120, so read it as a price to check, not a prediction.');
+});

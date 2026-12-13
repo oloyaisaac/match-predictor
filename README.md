@@ -392,6 +392,12 @@ closing prices in football-data.co.uk's free season files — `scripts/backtest-
   Over 2.5, happened 40%).
 - Correct-score prices are not in those files, so the scoreline gate itself is arithmetic, not
   backtested. What the backtest does support is the habit behind it: never take a short price.
+- **The draw is almost never the pick, by design:** it is the model's top choice in **0.84%** of
+  101,523 matches (the closing line does it 0.39%). A draw is rarely the single most likely result
+  in football — but the model is also too narrow to say so when it is, reading at most 37.6% where
+  the market reaches 43.9%. When a result *was* a draw the model had picked home 85% of the time.
+  The page now states where the draw stands under the three bars: the gap, the fair price, and a
+  flag on draw-heavy reads (32%+, where draws actually came in 29%).
 
 ### Settling a matchday from one paste
 
@@ -498,7 +504,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-114 tests across seven files. The page-level ones load `index.html` and check what
+118 tests across seven files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in

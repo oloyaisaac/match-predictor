@@ -204,6 +204,11 @@ function main() {
   const calibration = [];             // model probability vs how often it happened
   const outcomeBias = [{ sum: 0, hits: 0 }, { sum: 0, hits: 0 }, { sum: 0, hits: 0 }];
   let overSum = 0, overHits = 0, marketOverSum = 0, marketOverN = 0;
+  const drawModel = [], drawMarket = [], drawActual = [];
+  const drawBrier = { model: 0, market: 0 };
+  let modelDrawTop = 0, marketDrawTop = 0, bothDrawTop = 0;
+  const drawTopBets = [];
+  const actualDrawPick = { home: 0, draw: 0, away: 0 };
   const threeWayCal = new Map();
   const overCal = new Map();
   const bets = {
@@ -251,6 +256,19 @@ function main() {
       cell.n++; cell.sum += modelThree[k]; cell.hits += k === outcome ? 1 : 0;
       threeWayCal.set(bucket, cell);
     }
+    // ---- The draw, studied on its own: can this model ever say "draw"? ----
+    const isDraw = outcome === 1 ? 1 : 0;
+    drawModel.push(p.draw); drawMarket.push(market[1]); drawActual.push(isDraw);
+    drawBrier.model += (p.draw - isDraw) ** 2;
+    drawBrier.market += (market[1] - isDraw) ** 2;
+    const modelTopIsDraw = modelPick === 1;
+    const marketTopIsDraw = marketPick === 1;
+    if (modelTopIsDraw) modelDrawTop++;
+    if (marketTopIsDraw) marketDrawTop++;
+    if (modelTopIsDraw && marketTopIsDraw) bothDrawTop++;
+    if (modelTopIsDraw) drawTopBets.push({ profit: isDraw ? match.price.d - 1 : -1, stake: 1, price: match.price.d });
+    if (isDraw) actualDrawPick[['home', 'draw', 'away'][modelPick]]++;
+
     const overHit = match.fthg + match.ftag >= 3 ? 1 : 0;
     overSum += p.over25; overHits += overHit;
     if (match.price.over) { marketOverSum += 1 / match.price.over; marketOverN++; }
@@ -367,6 +385,36 @@ function main() {
     print(`   ${(bucket * 10 + '–' + (bucket * 10 + 10) + '%').padEnd(10)} ${String(cell.n).padStart(7)} ${fmt(cell.sum / cell.n).padStart(7)} ${fmt(cell.hits / cell.n).padStart(7)}`);
   }
 
+  const quantile = (list, q) => {
+    const sorted = [...list].sort((a, b) => a - b);
+    return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  };
+  const spread = list => {
+    const mean = list.reduce((a, b) => a + b, 0) / list.length;
+    const sd = Math.sqrt(list.reduce((a, b) => a + (b - mean) ** 2, 0) / list.length);
+    return { mean, sd, p10: quantile(list, 0.10), p50: quantile(list, 0.50), p90: quantile(list, 0.90), max: quantile(list, 0.999) };
+  };
+  const ms = spread(drawModel), mk = spread(drawMarket);
+  print(`\n5) The draw, on its own`);
+  print(`   ${'draw probability'.padEnd(22)} ${'mean'.padStart(6)} ${'sd'.padStart(6)} ${'p10'.padStart(6)} ${'p50'.padStart(6)} ${'p90'.padStart(6)} ${'max'.padStart(6)}`);
+  print(`   ${'model'.padEnd(22)} ${fmt(ms.mean).padStart(6)} ${fmt(ms.sd).padStart(6)} ${fmt(ms.p10).padStart(6)} ${fmt(ms.p50).padStart(6)} ${fmt(ms.p90).padStart(6)} ${fmt(ms.max).padStart(6)}`);
+  print(`   ${'market'.padEnd(22)} ${fmt(mk.mean).padStart(6)} ${fmt(mk.sd).padStart(6)} ${fmt(mk.p10).padStart(6)} ${fmt(mk.p50).padStart(6)} ${fmt(mk.p90).padStart(6)} ${fmt(mk.max).padStart(6)}`);
+  print(`   Brier, draw leg: model ${(drawBrier.model / threeWay.n).toFixed(4)}   market ${(drawBrier.market / threeWay.n).toFixed(4)}`);
+  print(`   draw is the top pick: model ${fmt(modelDrawTop / threeWay.n, 2)} of ${threeWay.n}   market ${fmt(marketDrawTop / threeWay.n, 2)}   both ${fmt(bothDrawTop / threeWay.n, 2)}`);
+  print(`   when the result WAS a draw, the model had picked: home ${fmt(actualDrawPick.home / Math.max(1, actualDrawPick.home + actualDrawPick.draw + actualDrawPick.away))}, draw ${fmt(actualDrawPick.draw / Math.max(1, actualDrawPick.draw + actualDrawPick.home + actualDrawPick.away))}, away ${fmt(actualDrawPick.away / Math.max(1, actualDrawPick.away + actualDrawPick.home + actualDrawPick.draw))}`);
+  if (drawTopBets.length) print(`   backing the draw when the model does: ${drawTopBets.length} bets, ROI ${fmt(summarise(drawTopBets).roi)}`);
+  // Does a higher draw probability from the model mean anything at all?
+  const drawRows = drawModel.map((p_, i) => ({ p: p_, hit: drawActual[i] }));
+  drawRows.sort((a, b) => a.p - b.p);
+  print(`   ${'model draw prob'.padEnd(22)} ${'n'.padStart(7)} ${'was draw'.padStart(9)}`);
+  const chunks = 5;
+  for (let c = 0; c < chunks; c++) {
+    const slice = drawRows.slice(Math.floor(c * drawRows.length / chunks), Math.floor((c + 1) * drawRows.length / chunks));
+    const mean = slice.reduce((sum, r) => sum + r.p, 0) / slice.length;
+    const hits = slice.reduce((sum, r) => sum + r.hit, 0) / slice.length;
+    print(`   ${(fmt(mean) + ' (' + (c * 20) + '–' + ((c + 1) * 20) + '%)').padEnd(22)} ${String(slice.length).padStart(7)} ${fmt(hits).padStart(9)}`);
+  }
+
   if (outJson) {
     const plain = {};
     for (const [name, list] of Object.entries(bets)) plain[name] = name === 'modelTopPerLeague' ? undefined : summarise(list);
@@ -375,6 +423,8 @@ function main() {
       threeWay: { ...threeWay, modelLogLoss: threeWay.modelLogLoss / threeWay.n, marketLogLoss: threeWay.marketLogLoss / threeWay.n },
       bets: plain,
       bands: Object.fromEntries([...bandTally.entries()].map(([k, v]) => [k, { n: v.n, profit: v.profit }])),
+      draw: { model: ms, market: mk, brierModel: drawBrier.model / threeWay.n, brierMarket: drawBrier.market / threeWay.n,
+        modelDrawTop, marketDrawTop, bothDrawTop, drawBets: drawTopBets.length ? summarise(drawTopBets) : null, actualDrawPick },
       calibration: Object.fromEntries([...threeWayCal.entries()].map(([k, v]) => [k, v])),
       overCalibration: Object.fromEntries([...overCal.entries()].map(([k, v]) => [k, v]))
     }, null, 2));

@@ -325,6 +325,31 @@ function parseStatsForTeams(text, homeName, awayName) {
   };
 }
 
+// ---- Saying the draw out loud ---------------------------------------------
+// The draw is almost never the single most likely result: over 101,523 backtested matches a
+// single result was a draw 26.8% of the time, but it was the *top* pick for the model in 0.84% of
+// them (and for the market in 0.39%). So the page says where the draw stands instead of leaving
+// the visitor to notice it never gets picked — and it flags the draw-heavy reads, which are the
+// only ones where the number has ever moved in the right direction.
+function drawNote(probs, names) {
+  const p = Number(probs && probs.draw) || 0;
+  const home = Number(probs && probs.home) || 0;
+  const away = Number(probs && probs.away) || 0;
+  const pct = value => (value * 100).toFixed(1) + '%';
+  const fair = p > 0 ? (1 / p).toFixed(2) : '—';
+  const homeName = (names && names.home) || 'the home side';
+  const awayName = (names && names.away) || 'the away side';
+  if (p > home && p > away) {
+    return `Draw is the top pick here at ${pct(p)} — fair price ${fair}, so anything at or above that is worth a look. This happens in roughly one match in 120.`;
+  }
+  const top = home >= away ? { p: home, name: homeName } : { p: away, name: awayName };
+  const heavy = p >= 0.32
+    ? ' That is a draw-heavy read: when this model reads 32% or more, draws came in 29% of the time.'
+    : '';
+  return `Draw ${pct(p)} — ${((top.p - p) * 100).toFixed(1)} points behind ${top.name}, fair price ${fair}. `
+    + `A draw is this model's top pick in about 1 match in 120, so read it as a price to check, not a prediction.${heavy}`;
+}
+
 // ---- Matching club names, and reading a list of scores --------------------
 // Two things need to decide "is this the same club?": pairing a pasted scoreline with a saved row,
 // and pairing a FootyStats fixture with the names typed on the page. One rule set, used by both.
@@ -430,7 +455,7 @@ const api = {
   HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
   FIELDS, LIMIT_MESSAGE,
   validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate, parseStats, parseStatsForTeams,
-  normaliseName, teamsMatch, parseResults, pairResults,
+  normaliseName, teamsMatch, parseResults, pairResults, drawNote,
   poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictor = api;

@@ -359,6 +359,7 @@
     <div class="prob-labels">
       <span id="lbl_h">Home win</span><span>Draw</span><span id="lbl_a">Away win</span>
     </div>
+    <p class="hint" id="draw_note"></p>
 
     <div class="stat-grid">
       <div class="stat"><div class="v" id="st_1x">–</div><div class="l">1X (home or draw)</div><div class="odds" id="od_1x"></div></div>
@@ -884,6 +885,7 @@ function calc(){
   document.getElementById("bar_a").textContent=pct(probs.away);
   document.getElementById("lbl_h").textContent=hName+" win";
   document.getElementById("lbl_a").textContent=aName+" win";
+  document.getElementById("draw_note").textContent=Predictor.drawNote(probs,{home:hName,away:aName});
 
   const set=(id,p)=>{document.getElementById("st_"+id).textContent=pct(p);document.getElementById("od_"+id).textContent=odds(p);};
   set("1x",probs.homeOrDraw); set("x2",probs.awayOrDraw); set("12",probs.noDraw);
