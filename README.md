@@ -81,6 +81,12 @@ Two details worth knowing:
 - Responses are cached for five minutes inside the function, because the cheapest FootyStats
   plans allow 180 requests an hour.
 
+**If you would rather not pay:** nothing breaks and nothing else in the tool is gated. The paste
+box fills all five inputs, and the matchday paste above settles the saved list, so the whole
+workflow — inputs and results — costs nothing and needs no account. The FootyStats button is the
+only paid part, and it buys two of the ten numbers per match. Leave `FOOTYSTATS_API_KEY` unset and
+the button simply explains that.
+
 **What FootyStats costs:** their tutorial says API access needs a subscription starting at
 **£29.99 per month**; the package comparison lists tiers by request limit (180 / 1,800 / 3,600 /
 4,500 per hour) and by how many leagues you can select, and you pick your leagues in the account
@@ -344,6 +350,32 @@ What this changed, measured on the 94 settled matches that existed when it was b
 | Over 2.5: said vs happened | 62.7% vs 60.6% | 58.6% vs 60.6%, corrected to ~59.3% |
 | Draw, average over those matches | 22.1% | 24.8% (real leagues sit at 25–27%) |
 
+### Settling a matchday from one paste
+
+Recording results one row at a time is the last piece of typing the tool asks for, so the saved
+list takes a paste: **📋 Paste the matchday's scores and settle several rows at once**. One score
+per line, in any of the shapes people copy —
+
+```
+Mantova 2-1 Palermo
+Levante v Racing 1 - 1
+13/12 Besiktas 3:0 Antalyaspor (FT)
+```
+
+— and every line is paired with a saved row this browser owns. What it will and won't do:
+
+- a line pasted the **other way round** (`Palermo 1-3 Mantova`) still settles the row, with the
+  goals swapped to match the row's home/away;
+- a row that **already has a score** is reported, not overwritten;
+- a row saved from **another browser** is reported, not written to — the server refuses those
+  anyway, so the page says so up front;
+- a line with **no saved row** is named (with its score) rather than silently dropped;
+- club names are matched by the same strict rule the FootyStats lookup uses, so a near-miss like
+  `Manchester City` never lands in a `Manchester United` row.
+
+The status line ends up like *"Recorded 2 scores. 1 already settled (Levante v Racing). 1 saved
+from another browser (OFI v Anderlecht). 1 with no saved row (Arsenal 3–1 Chelsea)."*
+
 ### Who can do what
 
 There is no login. Everyone can read the list and its track record, and anyone can save. Each browser
@@ -423,7 +455,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-106 tests across five files. The page-level ones load `index.html` and check what
+111 tests across six files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in

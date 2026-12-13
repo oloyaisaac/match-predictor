@@ -432,6 +432,14 @@
     <h2>💾 Saved predictions</h2>
     <p class="hint" style="margin-top:0;">Every saved row keeps the inputs, the expected goals and all nine percentages, then shows what the real score did to each pick. Only the browser that saved a row can enter its result or delete it; everyone can read the list and its track record.</p>
     <p id="saved_summary" class="saved-summary"></p>
+    <details class="paste" id="paste_results">
+      <summary>📋 Paste the matchday's scores and settle several rows at once</summary>
+      <textarea id="results_paste" rows="4" placeholder="Mantova 2-1 Palermo&#10;Levante v Racing 1–1&#10;13/12 Besiktas 3:0 Antalyaspor"></textarea>
+      <div class="paste-row">
+        <button type="button" class="small" id="results_apply">Record these scores</button>
+        <span class="mini" id="results_status">One score per line. Rows already settled, or saved from another browser, are reported and left alone.</span>
+      </div>
+    </details>
     <p id="saved_status" class="error" role="alert" hidden></p>
     <details class="report" id="report">
       <summary>📋 The model's own record card — what it said vs what happened</summary>
@@ -1397,6 +1405,67 @@ async function savePrediction(){
     updateSaveState();
   }
 }
+
+// Settling a whole matchday from one paste: the scores are read, paired with the saved rows this
+// browser owns, and written one at a time. Nothing is guessed — a line with no matching row, a row
+// that already has a score, and a row saved elsewhere are each reported by name.
+function planNotes(plan){
+  const notes = [];
+  if(plan.already.length) notes.push(plan.already.length + ' already settled (' + plan.already.map(x => x.row.homeTeam + ' v ' + x.row.awayTeam).join(', ') + ')');
+  if(plan.blocked.length) notes.push(plan.blocked.length + ' saved from another browser (' + plan.blocked.map(x => x.row.homeTeam + ' v ' + x.row.awayTeam).join(', ') + ')');
+  if(plan.unmatched.length) notes.push(plan.unmatched.length + ' with no saved row (' + plan.unmatched.map(x => x.home + ' ' + x.homeScore + '–' + x.awayScore + ' ' + x.away).join(', ') + ')');
+  return notes.join('. ');
+}
+
+async function applyPastedResults(){
+  const box = document.getElementById('results_paste');
+  const status = document.getElementById('results_status');
+  if(!box || !status) return;
+  if(state.busy) return;
+  const parsed = Predictor.parseResults(box.value);
+  if(!parsed.length){
+    status.className = 'mini miss';
+    status.textContent = 'No scores recognised there. One per line, like "Mantova 2-1 Palermo" or "Mantova v Palermo 2-1".';
+    return;
+  }
+  const plan = Predictor.pairResults(state.rows, parsed);
+  const notes = planNotes(plan);
+  if(!plan.pairs.length){
+    status.className = 'mini miss';
+    status.textContent = 'Nothing to record. ' + (notes || 'No saved row matches those teams.');
+    return;
+  }
+
+  state.busy = true;
+  updateSaveState();
+  status.className = 'mini';
+  status.textContent = 'Recording ' + plan.pairs.length + (plan.pairs.length === 1 ? ' score…' : ' scores…');
+  let done = 0;
+  const failures = [];
+  for(const pair of plan.pairs){
+    try{
+      const response = await fetch('/api/predictions', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceToken: state.token, id: pair.id, homeScore: pair.homeScore, awayScore: pair.awayScore })
+      });
+      const body = await response.json().catch(() => ({}));
+      if(!response.ok) throw new Error(body.error || ('the server said ' + response.status));
+      done++;
+    }catch(error){
+      failures.push(pair.homeTeam + ' v ' + pair.awayTeam + ' (' + (error && error.message ? error.message : error) + ')');
+    }
+  }
+  state.busy = false;
+  status.className = 'mini ' + (done && !failures.length ? 'hit' : 'miss');
+  status.textContent = (done ? 'Recorded ' + done + (done === 1 ? ' score' : ' scores') + '. ' : 'Recorded nothing. ')
+    + (failures.length ? 'Failed: ' + failures.join('; ') + '. ' : '')
+    + (notes ? notes + '.' : '');
+  if(done) await loadPredictions();
+  updateSaveState();
+}
+
+document.getElementById('results_apply').addEventListener('click', applyPastedResults);
 
 async function recordResult(id){
   const home = Number(document.getElementById(`score_h_${id}`).value);

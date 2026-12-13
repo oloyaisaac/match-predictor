@@ -25,32 +25,10 @@ const cache = new Map();               // url -> { at, body }
 // ---- Reading names ---------------------------------------------------------
 // Fixture lists and the page only agree approximately: accents, "FC"/"CF" suffixes and
 // punctuation all differ between the two, so names are reduced to their words before matching.
-function normaliseName(value) {
-  return String(value === null || value === undefined ? '' : value)
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9 ]/g, ' ')
-    .replace(/\b(fc|cf|sc|ac|afc|club|calcio|ss|us|as|sv|fk|bk|if)\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+const Predictor = require('../predictor.js');
+const { normaliseName, teamsMatch: sameTeam } = Predictor;
 
-// Same club written two ways. Strict on purpose: "Mantova" v "Mantova Calcio" and
-// "H.Be'er Sheva" v "Hapoel Be'er Sheva" should pair, while "Manchester United" v
-// "Manchester City" and "Real Madrid" v "Atletico Madrid" must not — a wrong fixture would fill
-// the card with another club's xG, which is far worse than a lookup that comes back empty.
-const STOPWORDS = new Set(['de', 'of', 'the', 'and', 'do', 'da', 'del', 'los', 'las']);
-function sameTeam(a, b) {
-  const x = normaliseName(a), y = normaliseName(b);
-  if (!x || !y) return false;
-  if (x === y) return true;
-  if (x.includes(y) || y.includes(x)) return true;      // "levante" inside "levante ud"
-  const words = x.split(' ').filter(word => word.length >= 2 && !STOPWORDS.has(word));
-  const other = y.split(' ').filter(word => word.length >= 2 && !STOPWORDS.has(word));
-  const shared = other.filter(word => words.includes(word));
-  return shared.length >= 2;                             // two words of a name, not one city
-}
+
 
 // The fixture list for a day, in either order, and never a different pair of clubs.
 function findMatch(matches, home, away) {
