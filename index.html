@@ -223,8 +223,8 @@
         </div>
       </div>
       <details class="paste">
-        <summary>📋 Paste this team's numbers instead of typing them</summary>
-        <textarea id="h_paste" rows="3" placeholder="xG 1.48 · xGOT 1.46 · xA 1.03 · Goals prevented 0.85 · Duels won 51.0"></textarea>
+        <summary>📋 Paste the numbers instead of typing them</summary>
+        <textarea id="h_paste" rows="3" placeholder="xG 1.48 · xGOT 1.46 · xA 1.03 · Goals prevented 0.85 · Duels won 51.0 — or paste the whole lineups block and both teams fill at once"></textarea>
         <div class="paste-row">
           <button type="button" class="small" data-paste="h">Fill the five numbers</button>
           <span class="mini" id="h_paste_status"></span>
@@ -262,8 +262,8 @@
         </div>
       </div>
       <details class="paste">
-        <summary>📋 Paste this team's numbers instead of typing them</summary>
-        <textarea id="a_paste" rows="3" placeholder="xG 2.16 · xGOT 2.16 · xA 1.53 · Goals prevented 2.17 · Duels won 45.2"></textarea>
+        <summary>📋 Paste the numbers instead of typing them</summary>
+        <textarea id="a_paste" rows="3" placeholder="xG 2.16 · xGOT 2.16 · xA 1.53 · Goals prevented 2.17 · Duels won 45.2 — or paste the whole lineups block and both teams fill at once"></textarea>
         <div class="paste-row">
           <button type="button" class="small" data-paste="a">Fill the five numbers</button>
           <span class="mini" id="a_paste_status"></span>
@@ -539,27 +539,54 @@ function renderVenueHint(model){
 // predictor.js so the tests can exercise it without a DOM; this only moves the results.
 const STAT_LABELS = { xg: 'xG', xgot: 'xGOT', xa: 'xA', gp: 'goals prevented', dw: 'duels won' };
 
-function fillFromPaste(side){
-  const box = document.getElementById(side + '_paste');
-  const status = document.getElementById(side + '_paste_status');
-  if(!box || !status) return 0;
-  const found = Predictor.parseStats(box.value);
+function sideSummary(label, found){
   const keys = Object.keys(found);
-  if(!keys.length){
+  const missing = Object.keys(STAT_LABELS).filter(key => keys.indexOf(key) === -1);
+  return label + ': ' + keys.map(key => STAT_LABELS[key]).join(', ')
+    + (missing.length ? ' (still to type: ' + missing.map(key => STAT_LABELS[key]).join(', ') + ')' : ' — all five');
+}
+
+function fillFromPaste(fallbackSide){
+  const box = document.getElementById(fallbackSide + '_paste');
+  const status = document.getElementById(fallbackSide + '_paste_status');
+  if(!box || !status) return 0;
+  const hName = (document.getElementById('h_name').value || 'Home').trim();
+  const aName = (document.getElementById('a_name').value || 'Away').trim();
+
+  // A paste that names both teams is a whole lineups block: fill both cards from it. Text with
+  // no team name is taken as belonging to the card whose box was used.
+  const split = Predictor.parseStatsForTeams(box.value, hName, aName);
+  const usedSide = fallbackSide === 'a' ? 'away' : 'home';
+  const bySide = (Object.keys(split.home).length || Object.keys(split.away).length)
+    ? split
+    : { [usedSide]: Predictor.parseStats(box.value) };
+
+  const names = { home: hName, away: aName };
+  const parts = [];
+  let total = 0;
+  for(const side of ['home', 'away']){
+    const found = bySide[side] || {};
+    const keys = Object.keys(found);
+    if(!keys.length) continue;
+    for(const key of keys){
+      const input = document.getElementById((side === 'home' ? 'h_' : 'a_') + key);
+      if(input) input.value = found[key];
+    }
+    total += keys.length;
+    parts.push(sideSummary(names[side], found));
+  }
+
+  if(!total){
     status.className = 'mini miss';
     status.textContent = 'Nothing recognised there. Paste a line that contains xG, xGOT, xA, Goals prevented or Duels won.';
     return 0;
   }
-  for(const key of keys){
-    const input = document.getElementById(side + '_' + key);
-    if(input) input.value = found[key];
-  }
+
   calc();
-  const missing = Object.keys(STAT_LABELS).filter(key => keys.indexOf(key) === -1);
-  status.className = 'mini ' + (missing.length ? '' : 'hit');
-  status.textContent = 'Filled ' + keys.map(key => STAT_LABELS[key]).join(', ')
-    + (missing.length ? ' — still to type: ' + missing.map(key => STAT_LABELS[key]).join(', ') : ' — all five.');
-  return keys.length;
+  const complete = parts.every(part => part.indexOf('all five') > -1);
+  status.className = 'mini ' + (complete ? 'hit' : '');
+  status.textContent = (parts.length > 1 ? 'Filled both teams — ' : 'Filled ') + parts.join(' · ');
+  return total;
 }
 
 document.querySelectorAll('button[data-paste]').forEach(button => {

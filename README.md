@@ -24,6 +24,10 @@ Sofascore — `xG 1.48 · xGOT 1.46 · xA 1.03 · Goals prevented 0.85 · Duels 
 row from the lineups tab — paste it, and press the button (or Ctrl/Cmd + Enter). The five boxes
 fill themselves and the prediction redraws.
 
+Paste the **whole lineups block** — both teams, in one go — and both cards fill at once: the
+text is cut at the two team names already typed into the page, and each half is parsed on its
+own. One copy fills ten numbers.
+
 It reads what is there and nothing else: a partial paste fills what it recognised and tells you
 what is still to type; a line with no recognisable stat is refused rather than written into the
 model. Comma decimals (`1,53`) and negative goals prevented (`-1.40`) are handled, and `xG` never
@@ -49,6 +53,12 @@ Short answer: not a free, official one. This is worth knowing before buying anyt
 
 So the honest options are a paid licensed feed wired into the API, or the paste box above. The
 paste box costs nothing and keeps the tool within the terms of the site it reads from.
+
+**Can the page fetch the numbers itself?** No — and it deliberately never tries. Fetching them
+means calling Sofascore's internal endpoints from a server: undocumented, protected against
+automated access, against their terms, and revocable at any moment without notice — a dependency
+that would take the whole page down with it. `index.html` makes no request to Sofascore at all,
+which is also why it works offline; the numbers arrive because you copied them.
 
 ## 🏟️ Home advantage
 
@@ -380,15 +390,15 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-95 tests across four files. The page-level ones load `index.html` and check what
+97 tests across four files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
 both directions and equals 1.00 at league-average inputs, goals prevented accepts
 its full −50–50 range, the price gate draws six scores plus four grouped markets
 with `needs = 1 / p` on every row, and a pasted Sofascore line is parsed into the
-five numbers (including `xG` vs `xGOT`, decimal commas and a negative goals
-prevented). Two further tests guard the promises in
+five numbers (including `xG` vs `xGOT`, decimal commas, a negative goals prevented,
+and a two-team block split by the team names). Two further tests guard the promises in
 this README: that `index.html` references no external resource, and that it keeps a
 single inline `<script>` (the form the harness can evaluate).
 

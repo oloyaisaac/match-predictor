@@ -298,6 +298,33 @@ function parseStats(text) {
   return found;
 }
 
+// A whole lineups panel pasted at once contains both teams. When the two team names appear in
+// the text, cut the block at them and parse each half on its own, so one copy fills both cards.
+// Names come from the page itself, so they are escaped before they are used as a pattern, and a
+// name that does not appear simply gets nothing back.
+function escapePattern(text) { return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+function parseStatsForTeams(text, homeName, awayName) {
+  const source = text === null || text === undefined ? '' : String(text);
+  const blank = { home: {}, away: {} };
+  const spots = [];
+  for (const [side, name] of [['home', homeName], ['away', awayName]]) {
+    const clean = String(name === null || name === undefined ? '' : name).trim();
+    if (!clean) continue;
+    const at = source.search(new RegExp(escapePattern(clean), 'i'));
+    if (at >= 0) spots.push({ side, at });
+  }
+  if (!spots.length) return blank;                       // no names: the caller decides the side
+  if (spots.length === 1) return { ...blank, [spots[0].side]: parseStats(source.slice(spots[0].at)) };
+  spots.sort((a, b) => a.at - b.at);
+  const first = spots[0], second = spots[1];
+  return {
+    ...blank,
+    [first.side]: parseStats(source.slice(first.at, second.at)),
+    [second.side]: parseStats(source.slice(second.at))
+  };
+}
+
 // ---- The price gate ------------------------------------------------------
 // A bet only pays in the long run when the price beats the probability: at 11.2% you need
 // 1 / 0.112 = 8.93 or better. Below that number the same bet loses even when it wins tonight,
@@ -320,7 +347,7 @@ function gate(p, price) {
 const api = {
   HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
   FIELDS, LIMIT_MESSAGE,
-  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate, parseStats,
+  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate, parseStats, parseStatsForTeams,
   poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictor = api;

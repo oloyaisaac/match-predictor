@@ -185,3 +185,31 @@ test('a pasted Sofascore line gives back the five numbers, and only the ones pre
   assert.deepEqual(Predictor.parseStats('Manchester United 2 - 1 Chelsea'), {});
   assert.deepEqual(Predictor.parseStats(null), {});
 });
+
+test('a whole lineups block names both teams, and each half is parsed on its own', () => {
+  const block = 'Mantova 7.50 | xG 1.48 · xGOT 1.46 | xA 1.03 · Duels won 51.0 '
+    + 'Palermo 6.90 | xG 2.16 · xGOT 2.16 | xA 1.53 · Goals prevented 2.17';
+  const split = Predictor.parseStatsForTeams(block, 'Mantova', 'Palermo');
+  assert.deepEqual(split.home, { xg: 1.48, xgot: 1.46, xa: 1.03, dw: 51 });
+  assert.deepEqual(split.away, { xg: 2.16, xgot: 2.16, xa: 1.53, gp: 2.17 });
+  // Whichever side comes first in the text is the one that gets the first half.
+  const reversed = Predictor.parseStatsForTeams(block, 'Palermo', 'Mantova');
+  assert.deepEqual(reversed.home, { xg: 2.16, xgot: 2.16, xa: 1.53, gp: 2.17 });
+  assert.deepEqual(reversed.away, { xg: 1.48, xgot: 1.46, xa: 1.03, dw: 51 });
+});
+
+test('the team split degrades politely: one name, no name, and names full of punctuation', () => {
+  // One team only: that side fills, the other is left empty rather than guessed.
+  assert.deepEqual(Predictor.parseStatsForTeams('Mantova xG 1.48', 'Mantova', 'Palermo'),
+    { home: { xg: 1.48 }, away: {} });
+  // No name at all: nothing is attributed, so the page falls back to the card that was used.
+  assert.deepEqual(Predictor.parseStatsForTeams('xG 1.48', 'Mantova', 'Palermo'), { home: {}, away: {} });
+  // Team names are not regex-safe: apostrophes, dots and brackets must not break the split.
+  assert.deepEqual(Predictor.parseStatsForTeams("H.Be'er sheva xG 1.10 Besiktas xG 1.90", "H.Be'er sheva", 'Besiktas'),
+    { home: { xg: 1.1 }, away: { xg: 1.9 } });
+  assert.deepEqual(Predictor.parseStatsForTeams('U.Craiova (a) xG 0.90 FCSB xG 1.20', 'U.Craiova (a)', 'FCSB'),
+    { home: { xg: 0.9 }, away: { xg: 1.2 } });
+  // Case differences are ignored, and a blank name is skipped instead of matching everything.
+  assert.deepEqual(Predictor.parseStatsForTeams('MANTOVA xG 1.48 Palermo xG 2.16', 'mantova', ''),
+    { home: { xg: 1.48 }, away: {} });
+});
