@@ -54,6 +54,26 @@ Short answer: not a free, official one. This is worth knowing before buying anyt
 So the honest options are a paid licensed feed wired into the API, or the paste box above. The
 paste box costs nothing and keeps the tool within the terms of the site it reads from.
 
+**What about `api-anything`?** Tested (v0.7.0) and not used, for reasons that are worth writing down
+because "just learn the site's API" comes up a lot:
+
+- It is a **traffic recorder with a browser attached** — `playwright-core` plus `learn`/`capture`,
+  driving a real Chromium while you are logged in, then replaying what it saw. Nothing about that
+  reaches past the key: for FootyStats the endpoints are already documented and already called with
+  plain `fetch`, and the gate is the paid subscription, not the plumbing.
+- For Sofascore it would be the same bypass this page refuses to write, done by a third party on
+  our behalf. It records the site's own internal calls — that is the thing their Terms of Use
+  forbid, whoever presses the button.
+- It cannot run where this app runs: `playwright-core` ships no browser (`Executable doesn't exist
+  at ~/.cache/ms-playwright/chromium_headless_shell-…`), and its learned operations live in
+  `~/.api-anything` on whichever machine did the learning. A serverless function has neither a
+  browser nor that directory.
+
+Where it *would* earn its place: a site with a legitimate free web UI, no docs, and an account you
+hold — run `api-anything learn`, then `api-anything export <site>` / `client <site> --out code.js`,
+and commit the plain `fetch` code it emits. That has to happen on your own machine, signed in as
+you; paste the export here and it can be wired in like the FootyStats endpoint.
+
 ### ⬇ The FootyStats button
 
 The page can take xG straight from FootyStats, which is the one licensed feed wired in so far.
