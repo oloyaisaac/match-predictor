@@ -137,6 +137,8 @@
   .venue-bar label{display:block; cursor:pointer;}
   .venue-bar input[type=checkbox]{width:auto; margin-right:6px; vertical-align:middle;}
   .venue-bar .mini{margin-top:4px;}
+  .fetch-bar{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 14px;}
+  .fetch-bar .mini{flex:1; min-width:220px;}
   .paste{margin-top:14px; border-top:1px solid var(--border); padding-top:10px;}
   .paste summary{font-size:.78rem; color:var(--muted); cursor:pointer;}
   .paste summary:hover{color:var(--blue);}
@@ -190,6 +192,11 @@
     <label><input type="checkbox" id="venue_split"> <b>These numbers are from home/away-only matches</b>
       <span class="hint">— the home team's home games and the away team's away games, i.e. the venue filter on Sofascore. Leave it off if they are the team's overall averages.</span></label>
     <div class="mini" id="venue_hint"></div>
+  </div>
+
+  <div class="fetch-bar">
+    <button type="button" class="small" id="fetch_btn" data-fetch="footystats">⬇ Fill xG from FootyStats</button>
+    <span class="mini" id="fetch_status">Optional. Fills xG for both teams from a licensed feed; xGOT, xA, goals prevented and duels won still come from the paste box.</span>
   </div>
 
   <div class="grid">
@@ -599,6 +606,61 @@ document.querySelectorAll('button[data-paste]').forEach(button => {
   box.addEventListener('keydown', event => {
     if((event.ctrlKey || event.metaKey) && event.key === 'Enter'){ event.preventDefault(); fillFromPaste(side); }
   });
+});
+
+// ---- FootyStats: xG from a licensed feed, with the key kept on the server ----------
+// The browser only ever calls this site's own /api/footystats; that function holds
+// FOOTYSTATS_API_KEY and does the talking. Whatever the feed cannot supply — xGOT, xA, goals
+// prevented, duels won — is named in the message rather than left to look filled.
+async function fetchFootyStats(){
+  const button = document.getElementById('fetch_btn');
+  const status = document.getElementById('fetch_status');
+  if(!button || !status || button.disabled) return;
+  const home = (document.getElementById('h_name').value || '').trim();
+  const away = (document.getElementById('a_name').value || '').trim();
+  if(!home || !away){
+    status.className = 'mini miss';
+    status.textContent = 'Give both teams a name first — that is how FootyStats finds the fixture.';
+    return;
+  }
+  const date = (document.getElementById('save_date').value || '').trim();
+  const split = document.getElementById('venue_split').checked ? '&venue=split' : '';
+  const query = '/api/footystats?home=' + encodeURIComponent(home) + '&away=' + encodeURIComponent(away)
+    + (date ? '&date=' + encodeURIComponent(date) : '') + split;
+
+  button.disabled = true;
+  status.className = 'mini';
+  status.textContent = 'Asking FootyStats…';
+  try{
+    const response = await fetch(query);
+    const body = await response.json().catch(() => ({}));
+    if(!response.ok || !body.ok){
+      status.className = 'mini miss';
+      status.textContent = body.message || ('FootyStats answered ' + response.status + '.');
+      return;
+    }
+    const filled = [];
+    const homeXg = body.inputs && Number(body.inputs.h_xg);
+    const awayXg = body.inputs && Number(body.inputs.a_xg);
+    if(Number.isFinite(homeXg) && homeXg > 0){ document.getElementById('h_xg').value = homeXg; filled.push(home + ' ' + homeXg); }
+    if(Number.isFinite(awayXg) && awayXg > 0){ document.getElementById('a_xg').value = awayXg; filled.push(away + ' ' + awayXg); }
+    if(body.sample) document.getElementById('lg_n').value = body.sample;
+    if(filled.length) calc();
+    status.className = 'mini ' + (filled.length ? 'hit' : 'miss');
+    status.textContent = filled.length
+      ? 'xG filled from FootyStats (last ' + (body.sample || 6) + ' matches): ' + filled.join(', ')
+        + '. Still to type: xGOT, xA, goals prevented, duels won — paste them below.'
+      : 'FootyStats found the fixture but had no xG for it.';
+  }catch(error){
+    status.className = 'mini miss';
+    status.textContent = 'Could not reach the FootyStats endpoint: ' + (error && error.message ? error.message : error);
+  }finally{
+    button.disabled = false;
+  }
+}
+
+document.querySelectorAll('button[data-fetch]').forEach(button => {
+  button.addEventListener('click', () => { if(button.dataset.fetch === 'footystats') fetchFootyStats(); });
 });
 
 // What a price like today's has actually been worth in the saved history.
