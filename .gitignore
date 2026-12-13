@@ -1,0 +1,11 @@
+# Local secrets and machine files — never commit a key.
+.env
+.env.*
+!.env.example
+.vercel/
+node_modules/
+
+# One-off analysis output (scoreline-picks.md and friends), not part of the site.
+reports/
+
+.DS_Store
