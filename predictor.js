@@ -270,6 +270,34 @@ function topScorelines(grid, count) {
   return flat.slice(0, count || 6);
 }
 
+// ---- Reading a team's stats out of a pasted line -------------------------
+// Sofascore publishes no API, so the five numbers are read off the lineups tab and typed in.
+// Pasting the row instead of typing each figure is the difference between five trips to a
+// dropdown and one copy: this picks the numbers out of whatever text is handed to it.
+// xG must not swallow xGOT, hence the lookahead; a European decimal comma is accepted too.
+const STAT_PATTERNS = {
+  xg: /xG(?!OT|A)\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)/i,
+  xgot: /xGOT\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)/i,
+  xa: /\bxA\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)/i,
+  gp: /goals?\s+prevented\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)/i,
+  dw: /duels?\s+won\s*[:=]?\s*(-?\d+(?:[.,]\d+)?)/i
+};
+
+// Only the stats the text actually contains are returned, in the model's own key names, so a
+// partial paste fills what it can and leaves every other box untouched. First match wins:
+// one team at a time, otherwise the first number on the line is the one that counts.
+function parseStats(text) {
+  const source = text === null || text === undefined ? '' : String(text);
+  const found = {};
+  for (const key of Object.keys(STAT_PATTERNS)) {
+    const match = source.match(STAT_PATTERNS[key]);
+    if (!match) continue;
+    const value = Number(match[1].replace(',', '.'));
+    if (Number.isFinite(value)) found[key] = value;
+  }
+  return found;
+}
+
 // ---- The price gate ------------------------------------------------------
 // A bet only pays in the long run when the price beats the probability: at 11.2% you need
 // 1 / 0.112 = 8.93 or better. Below that number the same bet loses even when it wins tonight,
@@ -292,7 +320,7 @@ function gate(p, price) {
 const api = {
   HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
   FIELDS, LIMIT_MESSAGE,
-  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate,
+  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate, parseStats,
   poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
 };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Predictor = api;
