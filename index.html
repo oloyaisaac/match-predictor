@@ -137,6 +137,13 @@
   .venue-bar label{display:block; cursor:pointer;}
   .venue-bar input[type=checkbox]{width:auto; margin-right:6px; vertical-align:middle;}
   .venue-bar .mini{margin-top:4px;}
+  .paste{margin-top:14px; border-top:1px solid var(--border); padding-top:10px;}
+  .paste summary{font-size:.78rem; color:var(--muted); cursor:pointer;}
+  .paste summary:hover{color:var(--blue);}
+  .paste textarea{width:100%; margin-top:8px; background:var(--panel2); border:1px solid var(--border);
+    color:var(--text); border-radius:8px; padding:8px 10px; font:inherit; font-size:.75rem; resize:vertical;}
+  .paste textarea:focus{outline:2px solid var(--blue); outline-offset:1px;}
+  .paste-row{display:flex; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap;}
   .sanity{margin:0 0 12px; background:rgba(255,196,0,.07); border:1px solid #7a6420; border-radius:10px; padding:10px 14px; font-size:.78rem;}
   .sanity b{display:block; margin-bottom:6px; color:#ffd479;}
   .sanity ul{margin:0; padding-left:18px;}
@@ -215,6 +222,14 @@
           <input type="number" id="h_dw" step="0.1" value="51.0">
         </div>
       </div>
+      <details class="paste">
+        <summary>📋 Paste this team's numbers instead of typing them</summary>
+        <textarea id="h_paste" rows="3" placeholder="xG 1.48 · xGOT 1.46 · xA 1.03 · Goals prevented 0.85 · Duels won 51.0"></textarea>
+        <div class="paste-row">
+          <button type="button" class="small" data-paste="h">Fill the five numbers</button>
+          <span class="mini" id="h_paste_status"></span>
+        </div>
+      </details>
     </div>
 
     <!-- AWAY TEAM -->
@@ -246,6 +261,14 @@
           <input type="number" id="a_dw" step="0.1" value="45.2">
         </div>
       </div>
+      <details class="paste">
+        <summary>📋 Paste this team's numbers instead of typing them</summary>
+        <textarea id="a_paste" rows="3" placeholder="xG 2.16 · xGOT 2.16 · xA 1.53 · Goals prevented 2.17 · Duels won 45.2"></textarea>
+        <div class="paste-row">
+          <button type="button" class="small" data-paste="a">Fill the five numbers</button>
+          <span class="mini" id="a_paste_status"></span>
+        </div>
+      </details>
     </div>
   </div>
 
@@ -511,6 +534,45 @@ function renderVenueHint(model){
     ? `Venue-specific mode: ${hName}'s home games and ${aName}'s away games, judged against that venue's average. No extra home boost is added on top.`
     : 'Overall averages: the model applies the home and away boost itself (×1.14 / ×0.86).';
 }
+
+// Filling one team's five numbers from a pasted Sofascore line. The parsing lives in
+// predictor.js so the tests can exercise it without a DOM; this only moves the results.
+const STAT_LABELS = { xg: 'xG', xgot: 'xGOT', xa: 'xA', gp: 'goals prevented', dw: 'duels won' };
+
+function fillFromPaste(side){
+  const box = document.getElementById(side + '_paste');
+  const status = document.getElementById(side + '_paste_status');
+  if(!box || !status) return 0;
+  const found = Predictor.parseStats(box.value);
+  const keys = Object.keys(found);
+  if(!keys.length){
+    status.className = 'mini miss';
+    status.textContent = 'Nothing recognised there. Paste a line that contains xG, xGOT, xA, Goals prevented or Duels won.';
+    return 0;
+  }
+  for(const key of keys){
+    const input = document.getElementById(side + '_' + key);
+    if(input) input.value = found[key];
+  }
+  calc();
+  const missing = Object.keys(STAT_LABELS).filter(key => keys.indexOf(key) === -1);
+  status.className = 'mini ' + (missing.length ? '' : 'hit');
+  status.textContent = 'Filled ' + keys.map(key => STAT_LABELS[key]).join(', ')
+    + (missing.length ? ' — still to type: ' + missing.map(key => STAT_LABELS[key]).join(', ') : ' — all five.');
+  return keys.length;
+}
+
+document.querySelectorAll('button[data-paste]').forEach(button => {
+  button.addEventListener('click', () => fillFromPaste(button.dataset.paste));
+});
+// Ctrl/Cmd + Enter in the box does the same thing.
+['h', 'a'].forEach(side => {
+  const box = document.getElementById(side + '_paste');
+  if(!box) return;
+  box.addEventListener('keydown', event => {
+    if((event.ctrlKey || event.metaKey) && event.key === 'Enter'){ event.preventDefault(); fillFromPaste(side); }
+  });
+});
 
 // What a price like today's has actually been worth in the saved history.
 const WORTH_MARKETS = [

@@ -163,3 +163,25 @@ test('a price above the fair one passes, a price below it fails, and the edge is
   assert.equal(level.pass, true);
   assert.ok(Math.abs(level.ev) < 1e-12);
 });
+
+test('a pasted Sofascore line gives back the five numbers, and only the ones present', () => {
+  const all = Predictor.parseStats('xG 1.48 · xGOT 1.46 · xA 1.03 · Goals prevented 0.85 · Duels won 51.0');
+  assert.deepEqual(all, { xg: 1.48, xgot: 1.46, xa: 1.03, gp: 0.85, dw: 51 });
+
+  // xG must never eat xGOT, whichever order the line puts them in.
+  assert.deepEqual(Predictor.parseStats('xGOT 2.16, xG 1.10'), { xg: 1.1, xgot: 2.16 });
+  assert.deepEqual(Predictor.parseStats('xG 1.10, xGOT 2.16'), { xg: 1.1, xgot: 2.16 });
+
+  // European decimals, a negative goals-prevented figure, and the label Sofascore actually shows.
+  assert.deepEqual(Predictor.parseStats('xA 1,53 · Goals prevented -1.40 · Def. contributions 63.2 · Duels won 45,2'),
+    { xa: 1.53, gp: -1.4, dw: 45.2 });
+
+  // A partial paste fills what it recognised and says nothing about the rest.
+  assert.deepEqual(Predictor.parseStats('def contributions 63.2 duels won 51.0'), { dw: 51 });
+  assert.deepEqual(Predictor.parseStats('xG: 1.93 / xGOT: 1.71'), { xg: 1.93, xgot: 1.71 });
+
+  // Nothing to find is an empty object, never NaN or undefined — the page fills only real keys.
+  assert.deepEqual(Predictor.parseStats(''), {});
+  assert.deepEqual(Predictor.parseStats('Manchester United 2 - 1 Chelsea'), {});
+  assert.deepEqual(Predictor.parseStats(null), {});
+});

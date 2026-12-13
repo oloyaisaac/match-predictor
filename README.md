@@ -17,6 +17,39 @@ any probability is calculated, so a 5–6 match hot streak against weak teams ca
 | **Goals prevented** | Switch the lineup view to *goalkeeper* |
 | **Duels won** | Switch the lineup view to *defending* |
 
+### Pasting the numbers instead of typing them
+
+Each team card has a **📋 Paste this team's numbers** box. Copy the line you are looking at on
+Sofascore — `xG 1.48 · xGOT 1.46 · xA 1.03 · Goals prevented 0.85 · Duels won 51.0`, or the raw
+row from the lineups tab — paste it, and press the button (or Ctrl/Cmd + Enter). The five boxes
+fill themselves and the prediction redraws.
+
+It reads what is there and nothing else: a partial paste fills what it recognised and tells you
+what is still to type; a line with no recognisable stat is refused rather than written into the
+model. Comma decimals (`1,53`) and negative goals prevented (`-1.40`) are handled, and `xG` never
+swallows `xGOT`. The parser is `Predictor.parseStats()` in `predictor.js`, so it is covered by the
+test suite; one team at a time, since the first number of each kind on the line is the one that
+counts.
+
+### Is there an API for these five numbers?
+
+Short answer: not a free, official one. This is worth knowing before buying anything.
+
+- **Sofascore** has no public API, no developer portal and no key programme. The endpoints behind
+  their app are internal, undocumented and protected, and automated access is against their Terms
+  of Use — anything sold as "the Sofascore API" is an unlicensed third-party wrapper that breaks
+  when they change the site. That is why this page reads the numbers off the page and pastes them,
+  rather than pretending to have a feed.
+- **FootyStats** (footystats.org/api) does sell an official key, but its data is goals, xG, BTTS,
+  Over/Under, corners and cards — **not** xGOT, xA, goals prevented or duels won. Of the five
+  inputs here it can supply xG, plus the league averages.
+- The stats that match all five of these inputs (xGOT, xA, post-shot xG, goalkeeper goals
+  prevented) come from licensed providers such as Opta/Stats Perform or Sportmonks, which are
+  paid, contract-level services.
+
+So the honest options are a paid licensed feed wired into the API, or the paste box above. The
+paste box costs nothing and keeps the tool within the terms of the site it reads from.
+
 ## 🏟️ Home advantage
 
 Automatic — you don't enter anything. **Home ×1.14, away ×0.86**, from the measured split of
@@ -347,13 +380,15 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-94 tests across four files. The page-level ones load `index.html` and check what
+95 tests across four files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
 both directions and equals 1.00 at league-average inputs, goals prevented accepts
-its full −50–50 range, and the price gate draws six scores plus four grouped
-markets with `needs = 1 / p` on every row. Two further tests guard the promises in
+its full −50–50 range, the price gate draws six scores plus four grouped markets
+with `needs = 1 / p` on every row, and a pasted Sofascore line is parsed into the
+five numbers (including `xG` vs `xGOT`, decimal commas and a negative goals
+prevented). Two further tests guard the promises in
 this README: that `index.html` references no external resource, and that it keeps a
 single inline `<script>` (the form the harness can evaluate).
 
