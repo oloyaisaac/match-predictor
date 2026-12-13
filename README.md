@@ -140,7 +140,9 @@ match, which is why Over 2.5 and BTTS used to run hot.
 5. **Poisson math with the low-score correction** — the expected-goal numbers become the
    probability of every scoreline. The four low scores are nudged by the Dixon–Coles correction,
    because independent Poisson under-prices 0-0 and 1-1 by 1–3 points, and the matrix is
-   renormalised. Every market is then read off that one matrix.
+   renormalised. Every market is then read off that one matrix. The size of that nudge is −0.04,
+   chosen by sweeping it against 101,523 priced matches rather than taking the textbook −0.10 —
+   see *"Does any of this beat the market?"* below.
 6. **The model corrects itself** — see *"The model's record card"* below.
 
 ## 🎚️ Two ways in: overall averages or venue form
@@ -392,12 +394,18 @@ closing prices in football-data.co.uk's free season files — `scripts/backtest-
   Over 2.5, happened 40%).
 - Correct-score prices are not in those files, so the scoreline gate itself is arithmetic, not
   backtested. What the backtest does support is the habit behind it: never take a short price.
-- **The draw is almost never the pick, by design:** it is the model's top choice in **0.84%** of
-  101,523 matches (the closing line does it 0.39%). A draw is rarely the single most likely result
-  in football — but the model is also too narrow to say so when it is, reading at most 37.6% where
-  the market reaches 43.9%. When a result *was* a draw the model had picked home 85% of the time.
-  The page now states where the draw stands under the three bars: the gap, the fair price, and a
-  flag on draw-heavy reads (32%+, where draws actually came in 29%).
+- **The draw is almost never the pick, and that is arithmetic:** it is the model's top choice in
+  **0.26%** of 101,523 matches (the closing line does it 0.39%). A draw is rarely the single most
+  likely result in football. When a result *was* a draw the model had picked home 85% of the time.
+  The page states where the draw stands under the three bars: the gap, the fair price, and a flag
+  on draw-heavy reads (30%+, where draws actually came in 29.6% over 12,272 matches).
+- **The draw was miscalibrated and is now fixed.** It used to read 28.2% where 26.8% happened; the
+  low-score correction was −0.10 and is now **−0.04**, chosen by sweeping it against all 101,523
+  matches: better log loss and draw Brier on both halves of the sample, in 18 of 22 divisions, and
+  the draw now reads 26.8% against 26.8% actual. The four divisions that prefer the old value are
+  the genuine grinds (Serie B, Ligue 2, Segunda, Serie A) — a league-aware value would need more
+  evidence than this sample gives. The fix moves the default card's floors: **1–1 needs 8.42**, not
+  8.23; 2–2 needs 16.23; X2 needs 1.64.
 
 ### Settling a matchday from one paste
 

@@ -21,8 +21,14 @@ const XG_W = 0.55;         // attack blend: mostly xG ...
 const XGOT_W = 0.25;       // ... less xGOT, which is part finishing and part noise ...
 const XA_W = 0.20;         // ... and a little creativity
 // Dixon-Coles low-score correction. Independent Poisson under-prices 0-0 and 1-1 by 1-3
-// points, which is exactly the draw market; -0.10 is the usual European league value.
-const DC_RHO = -0.10;
+// points, which is exactly the draw market. The textbook European value is -0.10; measured
+// against 101,523 priced matches (scripts/backtest-odds.js, section 6) it reads draws ~1.4 points
+// too high, and -0.04 is better on both halves of the sample, in 18 of 22 divisions, and on every
+// scoring rule tested: draw Brier 0.1968/0.1929 against 0.1970/0.1933, log loss 1.0514/1.0616
+// against 1.0517/1.0627. The four divisions where -0.04 loses are the genuine grinds (Italy's
+// Serie B, France's Ligue 2, Spain's Segunda, Serie A) — those still read draws low even at -0.10,
+// and a league-aware rho would need far more evidence than this sample gives it.
+const DC_RHO = -0.04;
 
 // Every input the model reads, with the accepted range. The page and the API both use this
 // list, so they accept and reject exactly the same numbers.
@@ -142,16 +148,17 @@ function sanity(values) {
 
 // Enough of both Poisson tails for accurate win/draw/loss and top scores, with the Dixon-Coles
 // correction applied to the four low scorelines and the whole matrix renormalised.
-function scoreMatrix(lh, la) {
+function scoreMatrix(lh, la, rho) {
+  const RHO = Number.isFinite(rho) ? rho : DC_RHO;
   const maxLambda = Math.max(lh, la);
   const maxGoals = Math.ceil(maxLambda + 12 * Math.sqrt(maxLambda) + 20);
   const homePoisson = Array.from({ length: maxGoals + 1 }, (_, i) => poisson(i, lh));
   const awayPoisson = Array.from({ length: maxGoals + 1 }, (_, j) => poisson(j, la));
   const tau = (i, j) => {
-    if (i === 0 && j === 0) return 1 - lh * la * DC_RHO;
-    if (i === 0 && j === 1) return 1 + lh * DC_RHO;
-    if (i === 1 && j === 0) return 1 + la * DC_RHO;
-    if (i === 1 && j === 1) return 1 - DC_RHO;
+    if (i === 0 && j === 0) return 1 - lh * la * RHO;
+    if (i === 0 && j === 1) return 1 + lh * RHO;
+    if (i === 1 && j === 0) return 1 + la * RHO;
+    if (i === 1 && j === 1) return 1 - RHO;
     return 1;
   };
   const grid = [];
@@ -174,7 +181,10 @@ const LIMIT_MESSAGE = 'These inputs produce more than 20 expected goals for a te
 
 // The whole prediction. Returns { error } for unusable inputs, otherwise the expected goals,
 // the probability of every market the page shows, and the joint score matrix.
-function compute(values) {
+// `options.rho` is internal: the page and the API never pass it, and nothing typed by a visitor
+// can reach it. It exists so the backtest can sweep the low-score correction against real prices
+// instead of guessing at it.
+function compute(values, options) {
   const error = validate(values);
   if (error) return { error };
   const v = id => values[id];
@@ -218,7 +228,7 @@ function compute(values) {
   if (!Number.isFinite(lh) || !Number.isFinite(la) || lh > 20 || la > 20) return { error: LIMIT_MESSAGE };
 
   // The scoreline matrix, and every market read off it.
-  const { grid, maxGoals } = scoreMatrix(lh, la);
+  const { grid, maxGoals } = scoreMatrix(lh, la, options && options.rho);
   let pH = 0, pD = 0, pA = 0, pO25 = 0, pBTTS = 0;
   for (let i = 0; i <= maxGoals; i++) {
     for (let j = 0; j <= maxGoals; j++) {
@@ -340,14 +350,15 @@ function drawNote(probs, names) {
   const homeName = (names && names.home) || 'the home side';
   const awayName = (names && names.away) || 'the away side';
   if (p > home && p > away) {
-    return `Draw is the top pick here at ${pct(p)} — fair price ${fair}, so anything at or above that is worth a look. This happens in roughly one match in 120.`;
+    return `Draw is the top pick here at ${pct(p)} — fair price ${fair}. Below that the price is on the book's side. `
+      + 'This model tabs a draw about once in 400 matches; the closing line about once in 250.';
   }
   const top = home >= away ? { p: home, name: homeName } : { p: away, name: awayName };
-  const heavy = p >= 0.32
-    ? ' That is a draw-heavy read: when this model reads 32% or more, draws came in 29% of the time.'
+  const heavy = p >= 0.30
+    ? ' Draw-heavy read: at 30% or more, draws came in 29.6% of the time over 12,272 matches.'
     : '';
   return `Draw ${pct(p)} — ${((top.p - p) * 100).toFixed(1)} points behind ${top.name}, fair price ${fair}. `
-    + `A draw is this model's top pick in about 1 match in 120, so read it as a price to check, not a prediction.${heavy}`;
+    + `A draw is this model's top pick about once in 400 matches, so read it as a price to check, not a prediction.${heavy}`;
 }
 
 // ---- Matching club names, and reading a list of scores --------------------
