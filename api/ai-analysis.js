@@ -7,6 +7,7 @@
 // model, which is recomputed here with strategy.js. The API key stays on the server in the
 // GEMINI_API_KEY environment variable.
 const Strategy = require('../strategy.js');
+const { sharedLimit } = require('../lib/rate-limit.js');
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -411,6 +412,11 @@ async function checkModels(keys, models, fetcher, now) {
   return result;
 }
 
+async function productionLimit(req, env, fetcher) {
+  try { return await sharedLimit('ai', req, env, fetcher); }
+  catch { throw new HttpError(503, 'Rate limiting is unavailable. Please try again later.', { code: 'rate_limit_unavailable' }); }
+}
+
 async function handler(req, res) {
   let streaming = false;
   const sendEvent = event => res.write(JSON.stringify(event) + '\n');
@@ -424,7 +430,7 @@ async function handler(req, res) {
       if (problem) base.message = KEY_HELP[problem];
       else if (malformed.length) base.warning = `${malformed.join(', ')} is set but does not look like an API key, so it is ignored.`;
       if (!req.query?.check || problem) return res.status(200).json(base);
-      const wait = rateLimited(req, now);
+      const wait = env.VERCEL ? await productionLimit(req, env, fetcher) : rateLimited(req, now);
       if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many requests. Please wait a few minutes.'); }
       return res.status(200).json({ ...base, check: await checkModels(keys, models, fetcher, now) });
     }
@@ -432,7 +438,7 @@ async function handler(req, res) {
     if (crossSite(req)) throw new HttpError(403, 'This endpoint only accepts requests from its own site.');
     const { facts, model } = buildCase(parseBody(req));
     if (problem) throw new HttpError(503, KEY_HELP[problem], { code: 'not_configured' });
-    const wait = rateLimited(req, now);
+    const wait = env.VERCEL ? await productionLimit(req, env, fetcher) : rateLimited(req, now);
     if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many AI requests. Please wait a few minutes.', { code: 'rate_limited' }); }
     // Opt-in streaming keeps the existing JSON API intact for other clients. Validation and
     // rate-limit errors remain normal HTTP errors before any response is sent.

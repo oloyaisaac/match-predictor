@@ -97,6 +97,7 @@ test('a save recomputes the model instead of trusting the browser', async () => 
   for (const market of Predictions.MARKETS) {
     assert.equal(stored[market.column], Predictions.percent1(model.probabilities[market.key]), market.column);
   }
+  assert.deepEqual(stored.raw_probabilities, model.probabilities, 'raw model fractions are stored separately');
   assert.equal(stored.expected_home, Number(model.lambdaHome.toFixed(2)));
   assert.equal(stored.p_home, res.body.prediction.probabilities.home);
   assert.equal(res.body.prediction.mine, true);
@@ -232,14 +233,14 @@ test('a database failure is reported without leaking configuration', async () =>
   assert.match(down.body.error, /could not be reached/i);
 });
 
-test('the saved history corrects the model, and what is stored carries the correction', async () => {
+test('untrusted public history cannot change the published model', async () => {
   const { db, handler } = setup();
   // Forty settled rows that all said 70% Over 2.5 and all finished 1-0 — a market that has
   // been saying more than it delivers, which the model is supposed to notice by itself.
   for (let i = 0; i < 40; i++) {
     db.rows.push({
       id: 100 + i, created_at: new Date(NOW - 100000 * (i + 1)).toISOString(), updated_at: null,
-      home_team: 'H' + i, away_team: 'A' + i, match_date: '2026-11-01', league: 'L',
+      home_team: 'Same home', away_team: 'Same away', match_date: '2026-11-01', league: 'L',
       inputs: INPUTS, expected_home: 1.5, expected_away: 1.2,
       p_home: 50, p_draw: 25, p_away: 25, p_1x: 75, p_x2: 50, p_12: 75,
       p_over25: 70, p_under25: 30, p_btts: 70,
@@ -250,11 +251,11 @@ test('the saved history corrects the model, and what is stored carries the corre
 
   const read = await send(handler, { method: 'GET' });
   assert.equal(read.code, 200);
-  assert.equal(read.body.calibration.settled, 40, 'the page gets the correction with the list');
-  assert.ok(read.body.calibration.groups.goals.delta < 0, 'over 2.5 is being talked down');
+  assert.equal(read.body.calibration.settled, 0, 'public results are excluded');
+  assert.equal(read.body.calibration.groups.goals.delta, 0);
 
   const raw = Predictor.compute(INPUTS);
-  const calibration = Predictions.fitCalibration(db.rows);
+  const calibration = Predictions.fitCalibration([]);
   const expected = Predictions.calibrated(raw.probabilities, calibration);
   const res = await send(handler, {
     method: 'POST',
@@ -263,7 +264,7 @@ test('the saved history corrects the model, and what is stored carries the corre
   assert.equal(res.code, 201);
   const stored = db.rows.find(row => row.home_team === 'Newly');
   assert.equal(stored.p_over25, Predictions.percent1(expected.over25), 'the stored price is the corrected one');
-  assert.ok(stored.p_over25 < Predictions.percent1(raw.probabilities.over25), 'and it is lower than the raw model');
+  assert.equal(stored.p_over25, Predictions.percent1(raw.probabilities.over25));
   assert.ok(Math.abs(stored.p_over25 + stored.p_under25 - 100) <= 0.1, 'over and under still add to 100%');
   assert.equal(stored.p_btts, Predictions.percent1(expected.btts));
 });
@@ -331,4 +332,24 @@ test('a row saved before the scorelines column still reads cleanly', () => {
   }, null);
   assert.equal(old.scorelines, null, 'no column, no scorelines — the page derives them');
   assert.equal(old.expectedHome, 1.5);
+});
+
+test('concurrent duplicate insert returns the winning row after a unique conflict', async () => {
+  api._reset();
+  const db = fakeDatabase();
+  let waiting = 0, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const fetcher = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      if (++waiting === 2) release();
+      await gate;
+      if (db.rows.length) return { ok: false, status: 409, text: async () => JSON.stringify({ message: 'duplicate key' }) };
+    }
+    return db.fetch(url, options);
+  };
+  const handler = api.createHandler({ env: ENV, fetcher, now: () => NOW });
+  const results = await Promise.all([send(handler, { method: 'POST', body: saveBody() }), send(handler, { method: 'POST', body: saveBody() })]);
+  assert.deepEqual(results.map(r => r.code).sort(), [200, 201]);
+  assert.equal(db.rows.length, 1);
+  assert.equal(results[0].body.prediction.id, results[1].body.prediction.id);
 });

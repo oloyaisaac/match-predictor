@@ -475,7 +475,7 @@
       <li><b>Opponent's defense:</b> each team's shrunk Goals prevented forms a defensive index (1.00 = league average); Duels won only nudges it, because duels are a volume stat rather than a measure of defending. The index is deliberately weak — it moves a team's rate by at most 15% (0.85–1.15) — since that is all the signal the saved history shows in it.</li>
       <li><b>Home advantage:</b> added automatically — home team ×1.14, away team ×0.86, measured across ~240,000 matches (home sides average 1.50 goals, away 1.14). The two average to exactly 1, so a league of average teams scores exactly the league total you entered. You never touch it.</li>
       <li><b>Poisson math, with the low-score correction:</b> the two expected-goal numbers are turned into the probability of every scoreline (0-0, 1-0, 2-1…). Independent Poisson under-prices 0-0 and 1-1 by 1–3 points, so the Dixon–Coles correction nudges those four low scores before the matrix is renormalised. Every market — 1X2, double chance, Over/Under and BTTS — is then read off that one matrix, so the page can never contradict itself.</li>
-      <li><b>The model corrects itself:</b> once a market has 30 settled matches in the saved table, the page compares what it said with what happened to those exact matches and moves the price toward the truth — damped, so a short history cannot swing it. The record card under the saved list shows the standing correction, and it fades out of its own accord as the history grows.</li>
+      <li><b>Record card:</b> saved scores are self-reported, so they are shown for reference and never used to automatically change predictions.</li>
     </ul>
     <p><b>Team strength index</b> (the two split bars under the score matrix) — descriptive only, calculated from the raw inputs; it does <b>not</b> change any prediction:</p>
     <ul>
@@ -861,7 +861,7 @@ function calc(){
   }
   showError(errorBox, '');
   currentModel = model;
-  // The settled history corrects the model's known bias (see Predictions.fitCalibration).
+  // Public result history is not trusted for calibration.
   // Everything shown below — bars, markets, the percentage history — uses these numbers, so
   // what is saved is exactly what was on screen.
   const probs = Predictions.calibrated(model.probabilities, state.calibration);
@@ -977,7 +977,7 @@ const state = {
   configMessage: '',
   loadError: '',
   busy: false,
-  calibration: null,    // corrections fitted from the settled rows, see Predictions.fitCalibration
+  calibration: null,    // no correction until trusted calibration is available
   open: new Set(),      // saved rows whose detail panel is open
   draft: {}             // scores typed but not saved yet, kept across re-renders
 };
@@ -1342,7 +1342,7 @@ function renderReportCard(){
   const settledNote = `${settled} settled prediction${settled === 1 ? '' : 's'}. A gap is the error: negative means the model asked for more than happened, positive means it was too cautious.`;
   note.textContent = settledNote + ' ' + (applied.length
     ? `Applied to the prediction above: ${applied.join(' \u00b7 ')}, fitted from those rows and damped so a short history cannot swing it.`
-    : `No correction is applied yet: ${Predictions.CALIBRATION_MIN} settled matches are needed in a market before the model starts correcting itself.`);
+    : `No correction is applied: public, self-reported scores are not trusted for calibration.`);
 }
 
 function loadPredictions(){
@@ -1358,12 +1358,12 @@ function loadPredictions(){
       state.configured = body.configured !== false;
       state.configMessage = body.message || '';
       state.rows = Array.isArray(body.predictions) ? body.predictions : [];
-      // The server fits the correction from every settled row, so the page uses exactly the
-      // same numbers; falling back to fitting the rows it just loaded keeps older deploys working.
-      state.calibration = body.calibration || Predictions.fitCalibration(state.rows);
+      // Never derive a correction from public, self-reported results.
+      state.calibration = null;
       state.loadError = '';
     })
     .catch(err => {
+      state.calibration = null;
       state.rows = [];
       state.configured = null;
       state.loadError = `Saved predictions are unavailable right now: ${err.message} If you opened this file directly, saving only works on the deployed site.`;
@@ -1372,7 +1372,7 @@ function loadPredictions(){
       state.busy = false;
       renderSaved();
       renderReportCard();
-      // Re-run the prediction so its percentages carry the correction the new rows brought in.
+      // Refresh the prediction after loading the record card.
       calc();
       updateSaveState();
     });
@@ -1399,9 +1399,11 @@ async function savePrediction(){
     const body = await response.json().catch(() => ({}));
     if(!response.ok) throw new Error(body.error || `Saving failed (${response.status}).`);
     const saved = body.prediction;
-    setSaveStatus(body.created === false
-      ? 'That exact prediction was already saved — its time was refreshed instead of adding a duplicate.'
-      : `Saved ${saved.homeTeam} vs ${saved.awayTeam} with these percentages and expected goals. Enter the real score in the table below when the match ends.`);
+    const stored = saved.probabilities;
+    const storedSummary = `Stored: home ${stored.home}%, draw ${stored.draw}%, away ${stored.away}%, over 2.5 ${stored.over25}%, under 2.5 ${stored.under25}%, BTTS ${stored.btts}%.`;
+    setSaveStatus((body.created === false
+      ? 'That exact prediction was already saved; its stored numbers may reflect an earlier model. '
+      : `Saved ${saved.homeTeam} vs ${saved.awayTeam}. `) + storedSummary);
     state.busy = false;
     await loadPredictions();
   } catch (err) {

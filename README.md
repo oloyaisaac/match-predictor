@@ -141,7 +141,7 @@ match, which is why Over 2.5 and BTTS used to run hot.
    probability of every scoreline. The four low scores are nudged by the Dixon–Coles correction,
    because independent Poisson under-prices 0-0 and 1-1 by 1–3 points, and the matrix is
    renormalised. Every market is then read off that one matrix.
-6. **The model corrects itself** — see *"The model's record card"* below.
+6. **The record card is descriptive** — self-reported scores do not change the model.
 
 ## 🎚️ Two ways in: overall averages or venue form
 
@@ -345,30 +345,62 @@ Under the saved list, **“📋 The model's own record card”** scores the mode
 settled prediction in the table: for each of the nine markets it shows how many matches were
 saved, the average percentage it said, the percentage that actually happened, and the gap.
 
-That card is not decoration — the saved history feeds back into the numbers above it:
+The card is descriptive only. Self-reported results are not verified and **do not feed
+back into predictions**. Automatic calibration is disabled until a separately curated,
+verified set of unique fixtures and raw (uncorrected) forecasts has been evaluated
+walk-forward on held-out matches. Until then the page and API use the uncorrected model.
+Previously saved corrected forecasts remain historical records; they must not be used as raw inputs.
 
-- **One correction per free-standing market** (Over/Under 2.5 and BTTS). Each is a single
-  logit intercept, fitted so the average stated probability equals the share that came in. The
-  model says 62% and 55% happens → the price comes down; it says 40% and 48% happens → it goes up.
-- **Damped and capped**: the fitted shift is multiplied by `n ÷ (n + 200)` and clamped to ±0.6
-  in logit space (about ±10 points at 50%). Ninety-four settled matches give a third of the
-  raw correction — enough to remove the bias, never enough to blow up on a lucky streak.
-- **Thirty settled matches** are needed before a market is touched at all; below that nothing moves.
-- **The 1X2 group is never calibrated.** Home, draw and away must add to 100% and exactly one of
-  them happens, so the three cannot be biased as a group — only *tilted*, which is the job of the
-  home/away factors. 1X, X2 and 12 are derived from those three, so they stay consistent by
-  construction.
-- **The page and the API fit from the same rows**, so what a visitor sees is exactly what gets
-  stored — a saved row can never disagree with the screen it came from.
+New saved predictions retain the model's raw fractions in `raw_probabilities`; older rows
+without that field remain unknown rather than being guessed. To evaluate a curated dataset,
+run `node scripts/evaluate-calibration.js verified-fixtures.json`. The JSON array must contain
+one unique `fixtureId` per match, `forecastAt`, `kickoffAt` and `verifiedAt` UTC timestamps,
+`resultSource`, integer `homeScore`/`awayScore`, and `rawProbabilities` with `over25` and
+`btts` as fractions. Forecasts must predate kickoff and result verification must follow it.
+A trusted operator must independently verify source provenance and fixture identity: a source
+label alone is not proof. The script reports walk-forward Brier scores using only results
+verified before each forecast; it never enables calibration. Review sufficient representative
+out-of-sample results and provenance before implementing an approval/activation process.
 
-What this changed, measured on the 94 settled matches that existed when it was built:
+#### Recommended: prospective operator-led collection
 
-| | Before | After |
-|---|---|---|
-| Goals per match (predicted vs actual 3.11) | 3.29 | 3.08 |
-| BTTS: said vs happened | 61.9% vs 55.3% | 59.4% vs 55.3%, corrected to ~58% |
-| Over 2.5: said vs happened | 62.7% vs 60.6% | 58.6% vs 60.6%, corrected to ~59.3% |
-| Draw, average over those matches | 22.1% | 24.8% (real leagues sit at 25–27%) |
+Use `scripts/calibration-ledger.js` from a trusted machine with a correct UTC clock. It
+recomputes the raw model from the supplied inputs, records the model file hash, and refuses
+a forecast at or after kickoff. Record one forecast per stable, independently checked fixture
+ID. For example, put this request in `calibration-data/forecast.json` (use the actual fixture
+identifier, source, future UTC kickoff and pre-match values):
+
+```json
+{
+  "fixtureId": "official-competition:fixture-id", "homeTeam": "Home", "awayTeam": "Away",
+  "fixtureSource": "official fixture URL or citation", "kickoffAt": "2030-01-02T15:00:00Z",
+  "inputs": { "h_xg": 1.48, "h_xgot": 1.46, "h_xa": 1.03, "h_gp": 0.85, "h_dw": 51,
+    "a_xg": 2.16, "a_xgot": 2.16, "a_xa": 1.53, "a_gp": 2.17, "a_dw": 45.2,
+    "lg_xg": 1.35, "lg_xgot": 1.3, "lg_xa": 1.1, "lg_gp": 1, "lg_dw": 50, "lg_n": 6 }
+}
+```
+
+```sh
+mkdir -p calibration-data
+node scripts/calibration-ledger.js forecast calibration-data/ledger.jsonl calibration-data/forecast.json
+# After the match, independently verify the final score and source, then create result.json:
+# {"fixtureId":"official-competition:fixture-id","homeScore":1,"awayScore":2,
+#  "resultSource":"official final-result URL or citation"}
+node scripts/calibration-ledger.js result calibration-data/ledger.jsonl calibration-data/result.json
+node scripts/calibration-ledger.js export calibration-data/ledger.jsonl > calibration-data/verified.json
+node scripts/evaluate-calibration.js calibration-data/verified.json
+```
+
+The result command records the time the operator enters the score; it does **not** retrieve
+or independently verify scores. A citation, fixture name or timestamp can be wrong: the
+operator must check the official source, final status, fixture identity and score and retain
+an audit trail. Protect and back up the ledger in access-controlled, tamper-evident storage;
+a local append-only convention is not a cryptographic guarantee. `calibration-data/` is
+ignored by Git. Include all preselected fixtures, not just favourable results, and handle
+postponements and abandoned matches explicitly in the audit rather than inventing scores.
+The script refuses duplicate fixture IDs and duplicate result entries. It cannot detect the
+same match filed under different IDs. A stale `.lock` after a crash needs manual review.
+This collection workflow does not change or enable production calibration.
 
 ### Does any of this beat the market? (the odds backtest)
 
@@ -450,31 +482,23 @@ The service key stays in the function's environment and never reaches the browse
 Without both variables the page predicts exactly as before and the save button says saving is not
 configured.
 
-The table (already created in that project):
-
-```sql
-create table public.match_predictions (
-  id bigint generated always as identity primary key,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  home_team text not null, away_team text not null,
-  match_date date, league text,
-  inputs jsonb not null,
-  expected_home numeric(4,2) not null, expected_away numeric(4,2) not null,
-  p_home numeric(4,1) not null, p_draw numeric(4,1) not null, p_away numeric(4,1) not null,
-  p_1x numeric(4,1) not null, p_x2 numeric(4,1) not null, p_12 numeric(4,1) not null,
-  p_over25 numeric(4,1) not null, p_under25 numeric(4,1) not null, p_btts numeric(4,1) not null,
-  home_score smallint, away_score smallint, settled_at timestamptz,
-  owner_hash text not null, fingerprint text not null,
-  constraint match_predictions_owner_fingerprint_key unique (owner_hash, fingerprint)
-);
-alter table public.match_predictions enable row level security;
-```
+For a fresh database apply [`migrations/001_match_predictions.sql`](migrations/001_match_predictions.sql)
+with the Supabase SQL editor or migration tooling, followed by `002_scorelines.sql` and
+`003_rate_limit_raw_forecasts.sql`. For an existing installation apply 002 and 003.
+Back up the database before applying migrations. The schema denies direct anonymous access;
+the server uses the service-role key.
 
 ### Limits worth knowing
 
 - The page loads the 200 newest saved rows (500 at most); the history panel only compares what it loaded.
-- Writes are limited to 30 per 10 minutes per address, reads to 120, and bodies over 8 KB are refused.
+- On Vercel, AI and prediction endpoints use a shared Supabase fixed-window limiter
+  (8 AI, 30 prediction writes, 120 reads per IP per 10 minutes). Vercel supplies
+  `x-vercel-forwarded-for`; only a valid single address is accepted. An unavailable limiter
+  fails closed with 503. Vercel must be the trusted edge; an upstream proxy may make many
+  users share its address. Off Vercel the development-only limiter is per-process and must
+  not be used as a production security boundary. The database stores an HMAC of the address,
+  not the address itself; expired rows are cleaned opportunistically. Fixed windows allow
+  bursts across window boundaries and IP-based limits are not a substitute for authentication.
 - Percentages are rounded to one decimal before they are compared, which is exactly the number on screen.
 - Team names accept letters, numbers, spaces and `. & ' ( ) / + -` (60 characters); dates must be real
   calendar dates (`2026-11-26`).
@@ -550,7 +574,15 @@ The football model itself lives in `predictor.js`; `index.html` uses it for the 
 `api/predictions.js` uses it to recompute a saved prediction. Market and result maths shared by the
 page and the API live in `predictions.js`.
 
-Run automated checks with `node --test tests/*.test.js`.
+Run `npm ci` and then `npm test` (Node 20.11 or newer; Linux is required for the bundled Chromium test). CI also applies all migrations to a clean PostgreSQL database. For local development run
+`npm run dev` and open `http://localhost:3000` (set `PORT` to change it). This is a
+minimal development server, not a production server. It serves the static pages and
+same-origin `/api/*` handlers. Without credentials the calculator works and optional
+services report that they are not configured. To exercise integrations, set
+`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, or
+`FOOTYSTATS_API_KEY` in the shell before starting it; use separate development
+resources and never commit secrets. Check `/api/predictions` for configuration and
+run `npm test` for the local HTTP smoke test. Vercel remains the production runtime.
 
 ## Experimental match strategy
 
