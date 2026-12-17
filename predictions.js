@@ -147,12 +147,12 @@ const logit = p => Math.log(p / (1 - p));
 const expit = x => 1 / (1 + Math.exp(-x));
 const squash = (p, lo, hi) => Math.min(hi, Math.max(lo, p));
 
-// A probability as a 0-1 fraction, whatever unit the row carries: saved rows store
-// percentages (80.5), a freshly computed model returns fractions (0.805).
+// Rows passed to history and calibration always store percentages, including values <= 1.
+// Fresh model probabilities are fractions and must not be passed as saved rows.
 function fractionOf(row, key) {
   const value = probabilityOf(row, key);
   if (value === null) return null;
-  return value > 1 ? value / 100 : value;
+  return value / 100;
 }
 
 // Fit one correction per free-standing market from settled rows.
