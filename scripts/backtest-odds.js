@@ -15,6 +15,7 @@
 // Usage:
 //   node scripts/backtest-odds.js --data <dir of football-data.co.uk csvs> [--json out.json]
 //                                  [--window 6] [--min-matches 3] [--min-league 20]
+//                                  [--rho-grid "-0.16,-0.10,-0.04,0.02"]
 //
 // The data: football-data.co.uk publishes the season files free, with 1X2 and Over/Under closing
 // prices. A mirror that is easy to pull from a sandbox:
@@ -188,7 +189,7 @@ function main() {
       };
       const model = Predictor.compute(inputs);
       if (model.error) errors++;
-      else rows.push({ match, model, lgXg });
+      else rows.push({ match, probs: model.probabilities, lgXg, inputs });
     }
 
     // Fold this match into the history afterwards, so it can never inform itself.
@@ -229,8 +230,8 @@ function main() {
   };
   const bandTally = new Map();
 
-  for (const { match, model } of rows) {
-    const p = model.probabilities;
+  for (const { match, probs: p } of rows) {
+    void 0;
     const outcome = match.fthg > match.ftag ? 0 : match.fthg === match.ftag ? 1 : 2;
     const market = devig(match.price.h, match.price.d, match.price.a);
     const modelThree = [p.home, p.draw, p.away];
@@ -406,6 +407,12 @@ function main() {
   // Does a higher draw probability from the model mean anything at all?
   const drawRows = drawModel.map((p_, i) => ({ p: p_, hit: drawActual[i] }));
   drawRows.sort((a, b) => a.p - b.p);
+  print(`   ${'read at or above'.padEnd(22)} ${'n'.padStart(7)} ${'was draw'.padStart(9)}`);
+  for (const threshold of [0.28, 0.30, 0.31, 0.32, 0.33, 0.35]) {
+    const at = drawModel.map((p_, i) => ({ p: p_, hit: drawActual[i] })).filter(r => r.p >= threshold);
+    if (at.length < 50) { print(`   ${(fmt(threshold) + ' and up').padEnd(22)} ${String(at.length).padStart(7)}   too few to quote`); continue; }
+    print(`   ${(fmt(threshold) + ' and up').padEnd(22)} ${String(at.length).padStart(7)} ${fmt(at.reduce((sum, r) => sum + r.hit, 0) / at.length).padStart(9)}`);
+  }
   print(`   ${'model draw prob'.padEnd(22)} ${'n'.padStart(7)} ${'was draw'.padStart(9)}`);
   const chunks = 5;
   for (let c = 0; c < chunks; c++) {
@@ -413,6 +420,62 @@ function main() {
     const mean = slice.reduce((sum, r) => sum + r.p, 0) / slice.length;
     const hits = slice.reduce((sum, r) => sum + r.hit, 0) / slice.length;
     print(`   ${(fmt(mean) + ' (' + (c * 20) + '–' + ((c + 1) * 20) + '%)').padEnd(22)} ${String(slice.length).padStart(7)} ${fmt(hits).padStart(9)}`);
+  }
+
+  // A sweep of the low-score correction, scored the honest way: log loss and the draw's own Brier
+  // score, on an early and a late half of the sample. A parameter that only wins in one half is
+  // fitting the sample, not the game.
+  const grid = (get('--rho-grid') || '').split(',').map(Number).filter(Number.isFinite);
+  if (grid.length) {
+    const splitAt = Date.UTC(2013, 0, 1);
+    const eras = [rows.filter(r => +r.match.date < splitAt), rows.filter(r => +r.match.date >= splitAt)];
+    print(`\n6) Sweeping the low-score correction (rho). Current value is ${Predictor.DC_RHO}.`);
+    print(`   ${'rho'.padStart(6)}  ${'log loss early'.padStart(15)} ${'late'.padStart(8)}  ${'draw Brier early'.padStart(17)} ${'late'.padStart(8)}  ${'draw said early'.padStart(17)} ${'late'.padStart(8)}`);
+    for (const rho of grid) {
+      const cells = eras.map(era => {
+        let logLoss = 0, brierDraw = 0, said = 0, n = 0;
+        for (const { match, inputs } of era) {
+          const m = Predictor.compute(inputs, { rho });
+          if (m.error) continue;
+          const p = m.probabilities;
+          const outcome = match.fthg > match.ftag ? 0 : match.fthg === match.ftag ? 1 : 2;
+          const three = [p.home, p.draw, p.away];
+          logLoss += -Math.log(Math.max(1e-9, three[outcome]));
+          brierDraw += (p.draw - (outcome === 1 ? 1 : 0)) ** 2;
+          said += p.draw;
+          n++;
+        }
+        return { logLoss: logLoss / n, brierDraw: brierDraw / n, said: said / n, n };
+      });
+      const mark = Math.abs(rho - Predictor.DC_RHO) < 1e-9 ? '  ← current' : '';
+      print(`   ${rho.toFixed(2).padStart(6)}  ${cells[0].logLoss.toFixed(4).padStart(15)} ${cells[1].logLoss.toFixed(4).padStart(8)}  ${cells[0].brierDraw.toFixed(4).padStart(17)} ${cells[1].brierDraw.toFixed(4).padStart(8)}  ${fmt(cells[0].said).padStart(17)} ${fmt(cells[1].said).padStart(8)}${mark}`);
+    }
+    // Is the winner the same in every league, or is one competition carrying the result?
+    if (args.includes('--by-league')) {
+      const candidates = [Number(get('--candidate-a') || '-0.10'), Number(get('--candidate-b') || '-0.04')];
+      const countries = [...new Set(rows.map(r => r.match.league))].sort();
+      print(`\n   draw Brier by league: ${candidates[0]} v ${candidates[1]} (lower is better)`);
+      const wins = { a: 0, b: 0 };
+      for (const league of countries) {
+        const of = rows.filter(r => r.match.league === league);
+        if (of.length < 500) continue;
+        const scores = candidates.map(rho => {
+          let total = 0, said = 0;
+          for (const { match, inputs } of of) {
+            const m = Predictor.compute(inputs, { rho });
+            if (m.error) continue;
+            total += (m.probabilities.draw - (match.fthg === match.ftag ? 1 : 0)) ** 2;
+            said += m.probabilities.draw;
+          }
+          return { brier: total / of.length, said: said / of.length };
+        });
+        if (scores[1].brier < scores[0].brier) wins.b++; else wins.a++;
+        print(`   ${league.padEnd(18)} ${String(of.length).padStart(6)}  ${scores[0].brier.toFixed(4)} (said ${fmt(scores[0].said)})  ${scores[1].brier.toFixed(4)} (said ${fmt(scores[1].said)})`);
+      }
+      print(`   leagues won: ${candidates[0]} ${wins.a}, ${candidates[1]} ${wins.b}`);
+    }
+    const drawRate = era => era.filter(r => r.match.fthg === r.match.ftag).length / era.length;
+    print(`   actual draw rate: early ${fmt(drawRate(eras[0]))}, late ${fmt(drawRate(eras[1]))} (all ${fmt(drawRate(rows))})`);
   }
 
   if (outJson) {
