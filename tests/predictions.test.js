@@ -161,11 +161,18 @@ test('the calibration reads raw database rows as well as the rows the page recei
     { p_over25: 70, p_under25: 30, p_btts: 70, home_score: 2, away_score: 0 }
   ];
   assert.equal(Predictions.fractionOf(raw[0], 'over25'), 0.7, 'stored percentages are read as fractions');
-  assert.equal(Predictions.fractionOf({ probabilities: { over25: 0.7 } }, 'over25'), 0.7, 'live fractions stay fractions');
+  assert.ok(Math.abs(Predictions.fractionOf({ probabilities: { over25: 0.7 } }, 'over25') - 0.007) < 1e-12);
   const card = Predictions.reportCard(raw);
   const goals = card.find(row => row.key === 'over25');
   assert.equal(goals.n, 2);
   assert.equal(goals.said, 0.7);
   assert.equal(goals.did, 0);
   assert.ok(Math.abs(goals.gap + 0.7) < 1e-9);
+});
+
+test('saved percentage boundaries are unambiguous', () => {
+  for (const [percent, fraction] of [[0, 0], [0.5, 0.005], [1, 0.01], [100, 1]]) {
+    assert.equal(Predictions.fractionOf({ probabilities: { over25: percent } }, 'over25'), fraction);
+    assert.equal(Predictions.fractionOf({ p_over25: percent }, 'over25'), fraction);
+  }
 });

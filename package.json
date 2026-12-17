@@ -15,9 +15,14 @@
     "zero-dependency"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "dev": "node scripts/dev-server.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.11"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "143.0.0",
+    "playwright-core": "1.57.0"
   }
 }

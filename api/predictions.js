@@ -13,6 +13,7 @@
 // policies). A random per-device token decides who may edit or delete a row; anyone may read.
 const crypto = require('node:crypto');
 const Predictor = require('../predictor.js');
+const { sharedLimit } = require('../lib/rate-limit.js');
 const Predictions = require('../predictions.js');
 
 const URL_ENV = 'SUPABASE_URL';
@@ -235,6 +236,7 @@ function storedRow({ home, away, matchDate, league, inputs, model, ownerHash, pr
     match_date: matchDate,
     league,
     inputs,
+    raw_probabilities: model.probabilities,
     expected_home: Number(model.lambdaHome.toFixed(2)),
     expected_away: Number(model.lambdaAway.toFixed(2)),
     scorelines: Array.isArray(model.grid)
@@ -258,14 +260,16 @@ function send(res, status, body) {
   return res.status(status).json(body);
 }
 
-// The model calibrates itself against every settled prediction already in the table. Both the
-// page and this handler fit from the same rows, so what a visitor sees and what gets stored
-// stay in step; a failure here must never block a save, so it falls back to no correction.
-const CALIBRATION_LIMIT = 500;
+// Publicly submitted results are not a trustworthy calibration set. Until a separately
+// verified and out-of-sample-evaluated dataset is available, publish no correction.
+// Keeping this deterministic also ensures every instance saves the displayed model.
+async function calibrationFor() {
+  return Predictions.fitCalibration([]);
+}
 
-async function calibrationFor(ctx, cfg) {
-  const rows = await rest(ctx, cfg, `${TABLE}?select=*&home_score=not.is.null&order=created_at.desc&limit=${CALIBRATION_LIMIT}`);
-  return Predictions.fitCalibration(Array.isArray(rows) ? rows : []);
+async function productionLimit(scope, req, env, fetcher) {
+  try { return await sharedLimit(scope, req, env, fetcher); }
+  catch { throw new HttpError(503, 'Rate limiting is unavailable. Please try again later.'); }
 }
 
 function createHandler({ env = process.env, fetcher, now = Date.now } = {}) {
@@ -279,7 +283,7 @@ function createHandler({ env = process.env, fetcher, now = Date.now } = {}) {
 
       if (method === 'GET') {
         if (!cfg) return send(res, 200, { configured: false, message: CONFIG_HELP, predictions: [] });
-        const wait = rateLimited('read', req, now());
+        const wait = env.VERCEL ? await productionLimit('prediction_read', req, env, runtime) : rateLimited('read', req, now());
         if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many requests. Please wait a minute.'); }
         const requested = Number.parseInt(req.query?.limit, 10);
         const limit = Number.isInteger(requested) ? Math.min(Math.max(requested, 1), LIST_MAX) : LIST_DEFAULT;
@@ -301,7 +305,7 @@ function createHandler({ env = process.env, fetcher, now = Date.now } = {}) {
       }
       if (!cfg) throw new HttpError(503, CONFIG_HELP, { code: 'not_configured' });
       if (crossSite(req)) throw new HttpError(403, 'This endpoint only accepts requests from its own site.');
-      const wait = rateLimited('write', req, now());
+      const wait = env.VERCEL ? await productionLimit('prediction_write', req, env, runtime) : rateLimited('write', req, now());
       if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many changes. Please wait a minute.'); }
 
       if (method === 'POST') {
@@ -331,11 +335,18 @@ function createHandler({ env = process.env, fetcher, now = Date.now } = {}) {
           });
           return send(res, 200, { configured: true, created: false, prediction: toPublic(updated?.[0], ownerHash) });
         }
-        const inserted = await rest(ctx, cfg, `${TABLE}?select=*`, {
-          method: 'POST',
-          body: row,
-          prefer: 'return=representation'
-        });
+        let inserted;
+        try {
+          inserted = await rest(ctx, cfg, `${TABLE}?select=*`, {
+            method: 'POST', body: row, prefer: 'return=representation'
+          });
+        } catch (err) {
+          if (!(err instanceof HttpError) || err.status !== 409) throw err;
+          // Another request may have inserted the same fingerprint after our lookup.
+          const winner = await rest(ctx, cfg, `${TABLE}?select=*&owner_hash=eq.${ownerHash}&fingerprint=eq.${row.fingerprint}&limit=1`);
+          if (!Array.isArray(winner) || !winner.length) throw err;
+          return send(res, 200, { configured: true, created: false, prediction: toPublic(winner[0], ownerHash) });
+        }
         const saved = Array.isArray(inserted) ? inserted[0] : inserted;
         if (!saved) throw new HttpError(502, 'The database did not confirm the save. Please try again.');
         return send(res, 201, { configured: true, created: true, prediction: toPublic(saved, ownerHash) });

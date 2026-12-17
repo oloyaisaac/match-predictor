@@ -9,3 +9,6 @@ node_modules/
 reports/
 
 .DS_Store
+
+# Operator-managed prospective calibration ledger and exports.
+calibration-data/

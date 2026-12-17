@@ -1,8 +1,6 @@
 name: test
 
-# The app is a single dependency-free HTML file, so there is nothing to install
-# and nothing to build. CI runs the model tests on every push and PR so a
-# regression in the maths cannot land quietly.
+# Tests include a headless Chromium interaction and a clean PostgreSQL migration check.
 
 on:
   push:
@@ -17,6 +15,16 @@ jobs:
   test:
     name: tests (node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s --health-timeout 5s --health-retries 5
     strategy:
       fail-fast: false
       matrix:
@@ -28,10 +36,24 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
-      # No `npm install`: the project has no dependencies. The step exists so a
-      # future dependency would be installed deliberately, not silently.
-      - name: Unit tests
+      - name: Install locked test dependencies
+        run: npm ci
+
+      - name: Tests (including Chromium)
         run: npm test
+
+      - name: Apply and verify migrations on a fresh PostgreSQL database
+        env:
+          PGPASSWORD: postgres
+          PGHOST: localhost
+          PGUSER: postgres
+          PGDATABASE: postgres
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;"
+          psql -v ON_ERROR_STOP=1 -f migrations/001_match_predictions.sql
+          psql -v ON_ERROR_STOP=1 -f migrations/002_scorelines.sql
+          psql -v ON_ERROR_STOP=1 -f migrations/003_rate_limit_raw_forecasts.sql
+          psql -v ON_ERROR_STOP=1 -f tests/sql/migrations-smoke.sql
 
       - name: index.html is served as-is (no build artefacts expected)
         run: |
