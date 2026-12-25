@@ -75,7 +75,7 @@ the jokecamp/FootballData mirror of football-data.co.uk (463 season files, 11 co
 ```bash
 curl -sL -o fd.tgz https://codeload.github.com/jokecamp/FootballData/tar.gz/refs/heads/master
 tar xzf fd.tgz
-node scripts/backtest-odds.js --data FootballData-master/football-data.co.uk --json reports/odds-backtest.json
+node scripts/backtest-odds.js --data FootballData-master/football-data.co.uk --json reports/odds-backtest.json --report reports/odds-backtest.md
 node scripts/backtest-strategy.js --data FootballData-master/football-data.co.uk
 ```
 

@@ -14,6 +14,7 @@
 //
 // Usage:
 //   node scripts/backtest-odds.js --data <dir of football-data.co.uk csvs> [--json out.json]
+//                                  [--report reports/odds-backtest.md]
 //                                  [--window 6] [--min-matches 3] [--min-league 20]
 //                                  [--rho-grid "-0.16,-0.10,-0.04,0.02"]
 //
@@ -161,6 +162,10 @@ function main() {
   if (get('--min-matches')) MIN_MATCHES = Number(get('--min-matches'));
   if (get('--min-league')) MIN_LEAGUE = Number(get('--min-league'));
   const outJson = get('--json');
+  // --report [path] writes exactly what the console shows (default reports/odds-backtest.md),
+  // so the "full write-up" the README points at is this output, not a separate summary.
+  const reportPath = args.includes('--report') ? (get('--report') || 'reports/odds-backtest.md') : null;
+  const reportLines = [];
   if (!dir) {
     console.error('Need --data <directory of football-data.co.uk season csvs>.');
     process.exit(2);
@@ -343,7 +348,7 @@ function main() {
 
   const fmt = (value, digits = 1) => (value * 100).toFixed(digits) + '%';
   const line = (label, stats) => `${label.padEnd(34)} ${String(stats.bets).padStart(7)}  ${fmt(stats.roi).padStart(8)}  ${stats.profit.toFixed(1).padStart(9)}  ±${fmt(stats.ci).padStart(6)}`;
-  const print = text => console.log(text);
+  const print = text => { console.log(text); reportLines.push(text); };
 
   print(`\nfootball-data.co.uk closing prices — ${files} season files, ${rows.length} matches scored` +
     (skippedNoOdds ? ` (${skippedNoOdds} rows skipped for missing prices)` : '') + (errors ? `, ${errors} model errors` : ''));
@@ -518,6 +523,12 @@ function main() {
       overCalibration: Object.fromEntries([...overCal.entries()].map(([k, v]) => [k, v]))
     }, null, 2));
     print(`\n   JSON written to ${outJson}`);
+  }
+
+  if (reportPath) {
+    fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+    fs.writeFileSync(reportPath, reportLines.join('\n') + '\n');
+    print(`\n   Report written to ${reportPath}`);
   }
 }
 
