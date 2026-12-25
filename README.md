@@ -142,7 +142,7 @@ match, which is why Over 2.5 and BTTS used to run hot.
    probability of every scoreline. The four low scores are nudged by the Dixon–Coles correction,
    because independent Poisson under-prices 0-0 and 1-1 by 1–3 points, and the matrix is
    renormalised. Every market is then read off that one matrix. The size of that nudge is −0.04,
-   chosen by sweeping it against 101,523 priced matches rather than taking the textbook −0.10 —
+   chosen by sweeping it against 101,518 priced matches rather than taking the textbook −0.10 —
    see *"Does any of this beat the market?"* below.
 6. **The record card is descriptive** — self-reported scores do not change the model.
 
@@ -204,8 +204,8 @@ strongest price the model likes — or says, in as many words, *no bet at these 
 
 Every verdict is deliberately conditional, because the model's percentages are estimates and
 the model's own record against real prices is negative: a **reality check sits inside the
-panel** — over 101,523 backtested matches against real closing prices, this model's picks
-returned −3.0% at the best available price, its "beats-the-price" picks −6.0%, and the closing
+panel** — over 101,518 backtested matches against real closing prices, this model's picks
+returned −3.0% at the best available price, its "beats-the-price" picks −6.2%, and the closing
 line out-predicted it. A green verdict means the price clears the model's fair line — a filter
 for checking the match further, **never proof of an edge**.
 
@@ -414,7 +414,7 @@ This collection workflow does not change or enable production calibration.
 
 ### Does any of this beat the market? (the odds backtest)
 
-Run over **101,523 matches** in 22 divisions across 11 countries, 2002–2021, against the real
+Run over **101,518 matches** in 22 divisions across 11 countries, 2002–2021, against the real
 closing prices in football-data.co.uk's free season files — `scripts/backtest-odds.js`, and
 `reports/odds-backtest.md` for the full write-up (the `reports/` folder is generated locally by
 the script and kept out of Git, so regenerate it there if you want the numbers behind this
@@ -423,26 +423,26 @@ section). The model runs through the same
 
 | | Model | Closing line |
 |---|---|---|
-| Log loss | 1.0544 | **1.0128** |
+| Log loss | 1.0539 | **1.0128** |
 | Top pick lands | 45.9% | **49.4%** |
 
 - Every betting strategy tested lost money: the model favourite −3.0% at the best price, the
-  "value beats price by 5%" rule −6.0% (−7.3% on draws alone), Over 2.5 −2.5%.
+  "value beats price by 5%" rule −6.2% (−9.5% on draws alone), Over 2.5 −2.5%.
 - **Shopping for the price is the only thing that measured positive:** the same picks paid −5.4% at
   Bet365, −5.3% at the market average, and −1.8% at the best price across bookmakers. About 3.5
-  points, on 101,523 bets.
-- The three-way probabilities are well calibrated (said 33.9%, happened 33.9%); the draw column runs
-  ~1.4 points hot; goal totals are unbiased on average but compressed at the tails (called 27% for
+  points, on 101,518 bets.
+- The three-way probabilities are well calibrated (home said 44.6% and happened 44.9%, draw 26.8%/26.8%,
+  away 28.6%/28.3%); goal totals are unbiased on average but compressed at the tails (called 27% for
   Over 2.5, happened 40%).
 - Correct-score prices are not in those files, so the scoreline gate itself is arithmetic, not
   backtested. What the backtest does support is the habit behind it: never take a short price.
 - **The draw is almost never the pick, and that is arithmetic:** it is the model's top choice in
-  **0.26%** of 101,523 matches (the closing line does it 0.39%). A draw is rarely the single most
+  **0.26%** of 101,518 matches (the closing line does it 0.39%). A draw is rarely the single most
   likely result in football. When a result *was* a draw the model had picked home 85% of the time.
   The page states where the draw stands under the three bars: the gap, the fair price, and a flag
-  on draw-heavy reads (30%+, where draws actually came in 29.6% over 12,272 matches).
+  on draw-heavy reads (30%+, where draws actually came in 29.5% over 12,278 matches).
 - **The draw was miscalibrated and is now fixed.** It used to read 28.2% where 26.8% happened; the
-  low-score correction was −0.10 and is now **−0.04**, chosen by sweeping it against all 101,523
+  low-score correction was −0.10 and is now **−0.04**, chosen by sweeping it against all 101,518
   matches: better log loss and draw Brier on both halves of the sample, in 18 of 22 divisions, and
   the draw now reads 26.8% against 26.8% actual. The four divisions that prefer the old value are
   the genuine grinds (Serie B, Ligue 2, Segunda, Serie A) — a league-aware value would need more
@@ -551,7 +551,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-150 tests across twenty-one files. The page-level ones load `index.html` and check what
+151 tests across twenty-one files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
@@ -610,7 +610,9 @@ services report that they are not configured. To exercise integrations, set
 `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, or
 `FOOTYSTATS_API_KEY` in the shell before starting it; use separate development
 resources and never commit secrets. Check `/api/predictions` for configuration and
-run `npm test` for the local HTTP smoke test. Vercel remains the production runtime.
+run `npm test` for the local HTTP smoke test. Vercel remains the production runtime;
+[DEPLOYMENT.md](DEPLOYMENT.md) records what is deployed where, which migrations and
+environment variables are live, and how to reproduce the backtest numbers.
 
 ## Experimental match strategy
 

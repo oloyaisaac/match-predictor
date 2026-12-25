@@ -166,7 +166,7 @@ test('a verdict never claims the bet is good — the model\'s own record is nega
   const html = fs.readFileSync('index.html', 'utf8');
   // The reality check sits in the gate panel itself, where decisions are made.
   assert.match(html, /id="gate_reality"/);
-  assert.match(html, /101,523 backtested matches against real closing prices/);
+  assert.match(html, /101,518 backtested matches against real closing prices/);
   assert.match(html, /returned −3\.0%/);
   assert.match(html, /never proof of an edge/);
   // The old assertive strings are gone; verdicts are conditional on the model being right.

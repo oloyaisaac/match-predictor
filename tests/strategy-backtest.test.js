@@ -50,14 +50,16 @@ test('the strategy page\'s exact model and filters run walk-forward against pric
     const result = backtest(matchesFrom(dir), { minLeague: 30, minTeam: 5 });
     assert.equal(result.modelErrors, 0);
     assert.equal(result.evaluated, 2, 'both final-day matches clear the warm-up');
-    // A at home (3-0, 0-3, 0-3 …) is flagged on home win, over 2.5 and BTTS no; the model
-    // also over-trusts C at home against a crushed away record, so C-D's home win flags too
-    // and loses — an overconfident model flags both sides of the ball, which is the point.
-    assert.equal(result.flagged, 5);
+    // A at home (3-0, 0-3, 0-3 …) is flagged on home win and BTTS no; the model also
+    // over-trusts C at home against a crushed away record, so C-D's home win flags too and
+    // loses — an overconfident model flags both sides of the ball, which is the point. The
+    // over-2.5 edge lands at 4.9pp with the page's 6-game sample (shrinkage pulls harder
+    // than the old cumulative counter did), just under the 5pp filter.
+    assert.equal(result.flagged, 4);
     assert.equal(result.groups['home win'].length, 2);
     assert.ok(Math.abs(result.groups['home win'][0].profit - 0.5) < 1e-9, 'a 3-0 win at 1.50 pays +0.5');
     assert.equal(result.groups['home win'][1].profit, -1, 'the overconfident flag loses');
-    assert.equal(result.groups['any flagged market'].length, 5);
+    assert.equal(result.groups['any flagged market'].length, 4);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -85,8 +87,35 @@ test('the script runs end to end and refuses to run without a data directory', (
     writeSeason(dir, false);
     const output = execFileSync(process.execPath, [SCRIPT, '--data', dir], { encoding: 'utf8' });
     assert.match(output, /evaluated after warm-up/);
-    assert.match(output, /Flagged outcomes: 5/);
+    assert.match(output, /Flagged outcomes: 4/);
     assert.throws(() => execFileSync(process.execPath, [SCRIPT], { encoding: 'utf8', stdio: 'pipe' }));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('team inputs stay inside the model\'s 38-match cap across many seasons (rolling venue window)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbt-d-'));
+  try {
+    // 48 A home thrashings: a cumulative counter reaches n=49 and Strategy.calculate would
+    // refuse it; the harness must feed the page what the page would see — the last 6.
+    const lines = [HEADER];
+    const date = n => {
+      const d = new Date(Date.UTC(2025, 0, 1 + n));
+      return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCFullYear()).slice(2)}`;
+    };
+    let day = 0;
+    for (let i = 0; i < 48; i++) lines.push(`E0,${date(day++)},A,B,${i < 12 ? 3 : 3},${i < 12 ? 1 : 0},${ODDS}`);
+    lines.push(`E0,${date(day++)},A,B,3,0,${ODDS}`);
+    fs.mkdirSync(path.join(dir, 'eng', '2025'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'eng', '2025', 'E0.csv'), lines.join('\n') + '\n');
+    const result = backtest(matchesFrom(dir), { minLeague: 30, minTeam: 5 });
+    assert.equal(result.modelErrors, 0, 'no input exceeds Strategy.calculate\'s caps');
+    // Every match from league game 31 on is evaluated (the same two clubs each time); the
+    // 3.0-goal league average pushes over 2.5 past the 5pp filter too, so three flags per match.
+    assert.equal(result.evaluated, 19);
+    assert.equal(result.flagged, 57);
+    assert.ok(result.groups['home win'].every(bet => bet.profit === 0.5));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
