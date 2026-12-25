@@ -22,7 +22,7 @@ const XGOT_W = 0.25;       // ... less xGOT, which is part finishing and part no
 const XA_W = 0.20;         // ... and a little creativity
 // Dixon-Coles low-score correction. Independent Poisson under-prices 0-0 and 1-1 by 1-3
 // points, which is exactly the draw market. The textbook European value is -0.10; measured
-// against 101,523 priced matches (scripts/backtest-odds.js, section 6) it reads draws ~1.4 points
+// against 101,518 priced matches (scripts/backtest-odds.js, section 6) it reads draws ~1.4 points
 // too high, and -0.04 is better on both halves of the sample, in 18 of 22 divisions, and on every
 // scoring rule tested: draw Brier 0.1968/0.1929 against 0.1970/0.1933, log loss 1.0514/1.0616
 // against 1.0517/1.0627. The four divisions where -0.04 loses are the genuine grinds (Italy's
@@ -363,7 +363,7 @@ function parseStatsForTeams(text, homeName, awayName) {
 }
 
 // ---- Saying the draw out loud ---------------------------------------------
-// The draw is almost never the single most likely result: over 101,523 backtested matches a
+// The draw is almost never the single most likely result: over 101,518 backtested matches a
 // single result was a draw 26.8% of the time, but it was the *top* pick for the model in 0.26%
 // of them (and for the market in 0.39%). So the page says where the draw stands instead of
 // leaving the visitor to notice it never gets picked — and it flags the draw-heavy reads, which

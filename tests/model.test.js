@@ -215,7 +215,7 @@ test('the team split degrades politely: one name, no name, and names full of pun
 });
 
 // ---- Saying the draw out loud --------------------------------------------------------------
-// The draw was the model's top pick in 0.26% of the 101,523 backtested matches (about once in
+// The draw was the model's top pick in 0.26% of the 101,518 backtested matches (about once in
 // 400), so the page states where it stands rather than leaving the visitor to wonder why it
 // never appears as a prediction.
 test('the draw note reports the gap, the fair price and how rare a draw pick is', () => {

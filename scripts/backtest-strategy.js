@@ -101,22 +101,32 @@ function loadMatches(dir) {
 const summarise = bets => {
   if (!bets.length) return { bets: 0, profit: 0, roi: null, ci: null };
   const profits = bets.map(b => b.profit);
-  const staked = bets.length;
   const profit = profits.reduce((sum, p) => sum + p, 0);
   const mean = profit / bets.length;
   const variance = profits.reduce((sum, p) => sum + (p - mean) ** 2, 0) / Math.max(1, bets.length - 1);
   const sd = Math.sqrt(variance);
   const ci = 1.96 * sd / Math.sqrt(bets.length);
-  return { bets, profit, roi: profit / staked, ci };
+  return { bets: bets.length, profit, roi: profit / bets.length, ci };
 };
 
 // The walk-forward itself: every match on a date is scored against the pre-date state, then
-// the whole day's results fold in. Exposed for tests; main() only wires the CLI around it.
-function backtest(matches, { minLeague = 30, minTeam = 5 } = {}) {
+// the whole day's results fold in. Team inputs are the LAST 6 venue games (the page's
+// "Matches sampled" 5/6/10), not season totals — a cumulative counter would sail past the
+// model's 38-match input cap after a few seasons and misstate what the page is fed.
+// Exposed for tests; main() only wires the CLI around it.
+function backtest(matches, { minLeague = 30, minTeam = 5, sample = 6 } = {}) {
   const state = new Map();     // league -> { matches, homeGoals, awayGoals, teams: Map }
   const team = (s, name) => {
-    if (!s.teams.has(name)) s.teams.set(name, { home: { n: 0, scored: 0, conceded: 0 }, away: { n: 0, scored: 0, conceded: 0 } });
+    if (!s.teams.has(name)) s.teams.set(name, { home: [], away: [] });
     return s.teams.get(name);
+  };
+  const venue = games => {
+    const last = games.slice(-sample);
+    return {
+      n: last.length,
+      scored: last.reduce((t, g) => t + g.for, 0) / last.length,
+      conceded: last.reduce((t, g) => t + g.against, 0) / last.length
+    };
   };
 
   const groups = { 'any flagged market': [] };
@@ -133,16 +143,12 @@ function backtest(matches, { minLeague = 30, minTeam = 5 } = {}) {
       const s = state.get(match.league) || { matches: 0, homeGoals: 0, awayGoals: 0, teams: new Map() };
       state.set(match.league, s);
       const h = team(s, match.home), a = team(s, match.away);
-      if (s.matches < minLeague || h.home.n < minTeam || a.away.n < minTeam) continue;
+      if (s.matches < minLeague || h.home.length < minTeam || a.away.length < minTeam) continue;
 
       const leagueHome = s.homeGoals / s.matches;
       const leagueAway = s.awayGoals / s.matches;
       if (leagueHome < 0.2 || leagueHome > 5 || leagueAway < 0.2 || leagueAway > 5) continue;
-      const input = {
-        leagueHome, leagueAway,
-        home: { n: h.home.n, scored: h.home.scored / h.home.n, conceded: h.home.conceded / h.home.n },
-        away: { n: a.away.n, scored: a.away.scored / a.away.n, conceded: a.away.conceded / a.away.n }
-      };
+      const input = { leagueHome, leagueAway, home: venue(h.home), away: venue(a.away) };
       let result;
       try { result = Strategy.calculate(input); } catch { modelErrors++; continue; }
       evaluated++;
@@ -180,8 +186,8 @@ function backtest(matches, { minLeague = 30, minTeam = 5 } = {}) {
       s.matches += 1;
       s.homeGoals += match.fthg;
       s.awayGoals += match.ftag;
-      h.home.n += 1; h.home.scored += match.fthg; h.home.conceded += match.ftag;
-      a.away.n += 1; a.away.scored += match.ftag; a.away.conceded += match.fthg;
+      h.home.push({ for: match.fthg, against: match.ftag });
+      a.away.push({ for: match.ftag, against: match.fthg });
     }
     start = end;
   }
@@ -210,7 +216,7 @@ function main() {
 
   console.log(`strategy.js walk-forward — ${files} season files, ${matches.length} matches read, ${evaluated} evaluated after warm-up` +
     (skippedNoOdds ? `, ${skippedNoOdds} rows skipped for missing odds` : '') + (modelErrors ? `, ${modelErrors} model errors` : ''));
-  console.log(`Warm-up: ${MIN_LEAGUE} league matches and ${MIN_TEAM} venue games per team; every match on a date is evaluated before that date folds in.`);
+  console.log(`Warm-up: ${MIN_LEAGUE} league matches and ${MIN_TEAM} venue games per team; team inputs use each side's last 6 venue games (the page's "Matches sampled"); every match on a date is evaluated before that date folds in.`);
   console.log(`Flagged outcomes: ${flagged}. Flat one unit per flag, at the price used for the comparison.`);
   console.log('');
   console.log(`${'market'.padEnd(30)} ${'bets'.padStart(7)}  ${'ROI'.padStart(8)}  ${'profit'.padStart(9)}  ${'±95%'.padStart(6)}`);
