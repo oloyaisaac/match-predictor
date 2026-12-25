@@ -610,7 +610,9 @@ services report that they are not configured. To exercise integrations, set
 `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, or
 `FOOTYSTATS_API_KEY` in the shell before starting it; use separate development
 resources and never commit secrets. Check `/api/predictions` for configuration and
-run `npm test` for the local HTTP smoke test. Vercel remains the production runtime.
+run `npm test` for the local HTTP smoke test. Vercel remains the production runtime;
+[DEPLOYMENT.md](DEPLOYMENT.md) records what is deployed where, which migrations and
+environment variables are live, and how to reproduce the backtest numbers.
 
 ## Experimental match strategy
 
