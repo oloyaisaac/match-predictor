@@ -215,7 +215,7 @@ test('writes are rate limited per address', async () => {
   assert.equal(otherAddress.code, 201);
 });
 
-test('a database failure is reported without leaking configuration', async () => {
+test('a database failure is reported without leaking configuration or schema', async () => {
   api._reset();
   const handler = api.createHandler({
     env: ENV,
@@ -223,7 +223,11 @@ test('a database failure is reported without leaking configuration', async () =>
   });
   const res = await send(handler, { method: 'GET' });
   assert.equal(res.code, 502);
-  assert.match(res.body.error, /match_predictions/);
+  // PostgREST detail (tables, columns, constraints) stays server-side; the client gets a
+  // generic string only.
+  assert.doesNotMatch(res.body.error, /match_predictions/);
+  assert.doesNotMatch(res.body.error, /relation/);
+  assert.match(res.body.error, /database/i);
   assert.ok(!JSON.stringify(res.body).includes(ENV.SUPABASE_SERVICE_ROLE_KEY));
 
   const offline = api.createHandler({ env: ENV, fetcher: async () => { throw new Error('ECONNREFUSED'); } });

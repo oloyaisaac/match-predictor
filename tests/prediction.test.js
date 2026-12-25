@@ -28,7 +28,13 @@ function app() {
   vm.runInContext(fs.readFileSync('predictor.js', 'utf8'), context);
   vm.runInContext(fs.readFileSync('predictions.js', 'utf8'), context);
   vm.runInContext(script, context);
-  return { elements, panels, calc: () => vm.runInContext('calc()', context) };
+  return {
+    elements, panels,
+    calc: () => vm.runInContext('calc()', context),
+    // Top-level let/const of the page script live in the context's global lexical scope, so
+    // tests can reach the internals (gatePrices, state, detailHistory) between calls.
+    run: code => vm.runInContext(code, context)
+  };
 }
 
 test('default prediction is finite and probabilities sum to 100%', () => {
@@ -154,4 +160,56 @@ test('the price gate draws the six scores and four grouped markets, each with th
   assert.ok(Math.abs(Number(first[2]) - 1 / p) < 0.06, 'needs is 1 / p');
   assert.match(e.gate_verdict.innerHTML, /Type the prices you can get/);
   assert.equal(e.gate.hidden, false, 'the panel is shown whenever there is a prediction');
+});
+
+test('a verdict never claims the bet is good — the model\'s own record is negative', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  // The reality check sits in the gate panel itself, where decisions are made.
+  assert.match(html, /id="gate_reality"/);
+  assert.match(html, /101,523 backtested matches against real closing prices/);
+  assert.match(html, /returned −3\.0%/);
+  assert.match(html, /never proof of an edge/);
+  // The old assertive strings are gone; verdicts are conditional on the model being right.
+  assert.doesNotMatch(html, /Play it:/);
+  assert.match(html, /clears fair line · /);
+  assert.match(html, /if the model's percentage is right/);
+});
+
+test('gate prices do not carry over when the match changes', () => {
+  const { elements: e, run } = app();
+  run('gatePrices.score_1_1 = 9.5');
+  run('calc()');
+  assert.match(e.gate_scores.innerHTML, /value="9\.5"/, 'the typed price renders while the match is unchanged');
+  e.h_name.value = 'Genoa';
+  e.a_name.value = 'Lazio';
+  run('calc()');
+  assert.doesNotMatch(e.gate_scores.innerHTML, /value="9\.5"/, 'a new match starts with empty price boxes');
+});
+
+test('the "as it stood" history excludes matches settled after the prediction', () => {
+  const { run } = app();
+  const html = run(`
+    state.rows = [
+      { id: 1, homeTeam: 'Alpha', awayTeam: 'Beta', matchDate: null, league: null,
+        probabilities: { over25: 60, under25: 40, home: 50, draw: 25, away: 25, homeOrDraw: 75, awayOrDraw: 50, noDraw: 75, btts: 50 },
+        homeScore: 2, awayScore: 1, createdAt: '2026-01-01T00:00:00Z', settledAt: '2026-01-02T00:00:00Z' },
+      { id: 2, homeTeam: 'Gamma', awayTeam: 'Delta', matchDate: null, league: null,
+        probabilities: { over25: 60, under25: 40, home: 50, draw: 25, away: 25, homeOrDraw: 75, awayOrDraw: 50, noDraw: 75, btts: 50 },
+        homeScore: 0, awayScore: 0, createdAt: '2026-01-01T00:00:00Z', settledAt: '2026-02-01T00:00:00Z' }
+    ];
+    detailHistory({ id: 3, createdAt: '2026-01-15T00:00:00Z', probabilities: { over25: 60, under25: 40, home: 50, draw: 25, away: 25, homeOrDraw: 75, awayOrDraw: 50, noDraw: 75, btts: 50 } });
+  `);
+  // Row 1 was settled before the prediction was saved, so it counts; row 2 was settled after,
+  // so its result must not leak into the record "as it stood".
+  assert.match(html, /Alpha/);
+  assert.doesNotMatch(html, /Gamma/);
+  const later = run(`
+    detailHistory({ id: 3, createdAt: '2026-03-01T00:00:00Z', probabilities: { over25: 60 } });
+  `);
+  assert.match(later, /Gamma/, 'after both were settled, both count');
+});
+
+test('the venue checkbox warns against entering overall averages', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  assert.match(html, /roughly 6%/, 'the hint names the size of the double-count shift');
 });

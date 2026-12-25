@@ -215,8 +215,9 @@ test('the team split degrades politely: one name, no name, and names full of pun
 });
 
 // ---- Saying the draw out loud --------------------------------------------------------------
-// The draw is the model's top pick in about 1 match in 120, so the page states where it stands
-// rather than leaving the visitor to wonder why it never appears as a prediction.
+// The draw was the model's top pick in 0.26% of the 101,523 backtested matches (about once in
+// 400), so the page states where it stands rather than leaving the visitor to wonder why it
+// never appears as a prediction.
 test('the draw note reports the gap, the fair price and how rare a draw pick is', () => {
   const note = Predictor.drawNote({ home: 0.462, draw: 0.271, away: 0.267 }, { home: 'Mantova', away: 'Palermo' });
   assert.match(note, /Draw 27\.1%/);
@@ -246,4 +247,44 @@ test('when the draw really is the pick, the note says so instead of apologising 
 test('the draw note survives missing names and empty input', () => {
   assert.match(Predictor.drawNote({ home: 0.44, draw: 0.28, away: 0.28 }), /behind the home side/);
   assert.equal(Predictor.drawNote(null, null), 'Draw 0.0% — 0.0 points behind the home side, fair price —. A draw is this model\'s top pick about once in 400 matches, so read it as a price to check, not a prediction.');
+});
+
+test('a sweep-time rho never puts a negative probability in the matrix', () => {
+  // rho = -0.10 with a lambda above 10 would, unclamped, push tau(0,1) below zero; the clamp
+  // keeps every cell usable while the renormalisation absorbs the difference.
+  for (const rho of [-0.04, -0.10, -0.16]) {
+    const matrix = Predictor.scoreMatrix(12, 3, rho);
+    const total = matrix.grid.flat().reduce((sum, p) => sum + p, 0);
+    for (const row of matrix.grid) for (const p of row) assert.ok(p >= 0, `negative cell at rho ${rho}`);
+    assert.ok(Math.abs(total - 1) < 1e-9, `matrix sums to ${total} at rho ${rho}`);
+    assert.ok(matrix.grid[1][1] > Predictor.poisson(1, 12) * Predictor.poisson(1, 3) * 0.5, '1-1 is still usable');
+  }
+});
+
+test('a team name that contains the other is never cut inside itself', () => {
+  const block = 'Manchester United 2.10 | xG 1.90 · xGOT 1.80 · xA 1.40 · Goals prevented 0.30 · Duels won 54.0';
+  // Away name sits inside the home name: the whole line belongs to the home team.
+  const split = Predictor.parseStatsForTeams(block, 'Manchester United', 'United');
+  assert.deepEqual(split.home, { xg: 1.9, xgot: 1.8, xa: 1.4, gp: 0.3, dw: 54 });
+  assert.deepEqual(split.away, {}, 'the away card is not filled with the home team\'s numbers');
+  // The reverse description: the longer name owns the line.
+  const reverse = Predictor.parseStatsForTeams(block, 'United', 'Manchester United');
+  assert.deepEqual(reverse.away, { xg: 1.9, xgot: 1.8, xa: 1.4, gp: 0.3, dw: 54 });
+  assert.deepEqual(reverse.home, {});
+  // When the short name also occurs on its own later in the block, the halves split normally.
+  const twice = block + ' | United xG 0.80 · xGOT 0.75';
+  const pair = Predictor.parseStatsForTeams(twice, 'Manchester United', 'United');
+  assert.deepEqual(pair.home, { xg: 1.9, xgot: 1.8, xa: 1.4, gp: 0.3, dw: 54 });
+  assert.deepEqual(pair.away, { xg: 0.8, xgot: 0.75 });
+});
+
+test('the default card\'s floors match the README (a drift here breaks the docs)', () => {
+  // Mantova vs Palermo defaults from index.html; the README quotes the Needs values.
+  const model = Predictor.compute(DEFAULT);
+  const top = Predictor.topScorelines(model.grid, 6);
+  const needs = top.map(r => Number((100 / (r.p * 100)).toFixed(2)));
+  assert.deepEqual(needs, [8.70, 11.84, 11.97, 14.55, 14.73, 15.67]);
+  assert.equal(Number((100 / (model.probabilities.awayOrDraw * 100)).toFixed(2)), 1.59, 'X2 needs 1.59');
+  const cover = top.reduce((t, r) => t + r.p, 0);
+  assert.ok(Math.abs(cover - 0.483) < 0.001, `the six cover ${(cover * 100).toFixed(1)}%`);
 });

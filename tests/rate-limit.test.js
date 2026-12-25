@@ -41,3 +41,9 @@ test('AI on Vercel fails closed before contacting Gemini when its shared limiter
     assert.equal(res.code,503);assert.equal(res.body.code,'rate_limit_unavailable');assert.equal(calls,1);
   } finally {globalThis.fetch=oldFetch;for(const n of names){if(saved[n]===undefined)delete process.env[n];else process.env[n]=saved[n];}}
 });
+test('a dedicated HMAC secret overrides the service key without changing behaviour', () => {
+  const { hmacSecret } = require('../lib/rate-limit.js');
+  assert.equal(hmacSecret({ SUPABASE_SERVICE_ROLE_KEY: 'x'.repeat(40) }), 'x'.repeat(40), 'the service key remains the fallback');
+  assert.equal(hmacSecret({ SUPABASE_SERVICE_ROLE_KEY: 'x'.repeat(40), RATE_LIMIT_HMAC_SECRET: 'dedicated-secret-0123456789' }), 'dedicated-secret-0123456789');
+  assert.equal(hmacSecret({ SUPABASE_SERVICE_ROLE_KEY: 'x'.repeat(40), RATE_LIMIT_HMAC_SECRET: 'short' }), 'x'.repeat(40), 'a too-short dedicated secret is ignored');
+});

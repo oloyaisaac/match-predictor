@@ -28,6 +28,8 @@ function dateKey(s){
 function probabilities(h,a){
   let ph=Math.exp(-h), H=0,D=0,A=0;
   for(let i=0;i<=30;i++){let pa=Math.exp(-a);for(let j=0;j<=30;j++){const p=ph*pa;if(i>j)H+=p;else if(i===j)D+=p;else A+=p;pa*=a/(j+1);}ph*=h/(i+1);}
+  // Renormalise the truncated grid so the three-way split adds to exactly 1.
+  const three=H+D+A||1;H/=three;D/=three;A/=three;
   const under=Math.exp(-(h+a))*(1+h+a+(h+a)**2/2), btts=(1-Math.exp(-h))*(1-Math.exp(-a));
   return [H,D,A,1-under,under,btts,1-btts];
 }

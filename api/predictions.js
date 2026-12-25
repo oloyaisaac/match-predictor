@@ -195,8 +195,11 @@ async function rest(ctx, cfg, path, options = {}) {
   let data = null;
   if (text) { try { data = JSON.parse(text); } catch { data = null; } }
   if (!response.ok) {
-    const message = typeof data?.message === 'string' ? data.message : `The database refused the request (${response.status}).`;
-    throw new HttpError(response.status === 409 ? 409 : 502, message.slice(0, 200));
+    // PostgREST messages can name tables, columns and constraints, so the detail is logged
+    // server-side only; clients get a short generic string per class of failure.
+    console.error(`predictions: database ${response.status}:`, (typeof data?.message === 'string' ? data.message : text).slice(0, 500));
+    if (response.status === 409) throw new HttpError(409, 'That match was saved at the same moment. Reload to see the stored copy.');
+    throw new HttpError(502, 'The database refused the request. Please try again shortly.');
   }
   return data;
 }

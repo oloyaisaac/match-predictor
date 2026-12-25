@@ -78,3 +78,22 @@ test('one pasted line settles one row, and near-miss names never write to the wr
   assert.deepEqual(plan.pairs[0], { id: 2, homeTeam: 'H.Be\'er sheva', awayTeam: 'Besiktas', homeScore: 0, awayScore: 2 });
   assert.equal(plan.unmatched.length, 3);
 });
+
+test('a pasted line that matches more than one saved row is reported, never written', () => {
+  const rows = [
+    { id: 1, homeTeam: 'Arsenal', awayTeam: 'Bayern', homeScore: null, mine: true },
+    { id: 2, homeTeam: 'Arsenal', awayTeam: 'Bayern Munich', homeScore: null, mine: true },
+    { id: 3, homeTeam: 'Levante', awayTeam: 'Racing', homeScore: null, mine: true }
+  ];
+  // "Bayern" sits inside "Bayern Munich", so both Arsenal rows claim the line and neither may
+  // be written to: a guess here would put one match's score into another club's row.
+  const plan = Predictor.pairResults(rows, Predictor.parseResults('Arsenal 2-1 Bayern'));
+  assert.deepEqual(plan.pairs, [], 'nothing is written when the pairing is a guess');
+  assert.equal(plan.ambiguous.length, 1);
+  assert.deepEqual(plan.ambiguous[0].rows.map(r => r.id), [1, 2]);
+  assert.deepEqual(plan.unmatched, []);
+  // A line only one row claims still settles normally.
+  const other = Predictor.pairResults(rows, Predictor.parseResults('Levante 2-0 Racing'));
+  assert.deepEqual(other.pairs, [{ id: 3, homeTeam: 'Levante', awayTeam: 'Racing', homeScore: 2, awayScore: 0 }]);
+  assert.deepEqual(other.ambiguous, []);
+});

@@ -25,6 +25,7 @@
 const fs = require('fs');
 const path = require('path');
 const Predictor = require('../predictor.js');
+const Research = require('../research.js');
 
 // Defaults, overridable with --window / --min-matches / --min-league so a small sample can be
 // exercised (the tests do exactly that).
@@ -46,17 +47,21 @@ const alias = (row, names) => {
 
 function parseDate(raw) {
   const text = String(raw || '').trim();
-  let match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
-  if (match) {
-    const year = Number(match[3]) < 100 ? 2000 + Number(match[3]) : Number(match[3]);
-    return new Date(Date.UTC(year, Number(match[2]) - 1, Number(match[1])));
-  }
-  match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
-  return null;
+  const match = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (!match) return null;
+  const year = Number(match[3]) < 100 ? 2000 + Number(match[3]) : Number(match[3]);
+  return new Date(Date.UTC(year, Number(match[2]) - 1, Number(match[1])));
 }
 
 function readCsv(file) {
   const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  try {
+    // Quote-aware and validated against the required columns whenever they are present.
+    return Research.parseCSV(text);
+  } catch {
+    // A file without the required column names (or a header-only season file) falls back to
+    // the plain split, so an unusual layout degrades instead of aborting the whole run.
+  }
   const lines = text.split(/\r?\n/).filter(line => line.trim().length);
   if (lines.length < 2) return [];
   const header = lines[0].split(',').map(name => name.trim());
@@ -107,7 +112,8 @@ function loadMatches(dir) {
         avgOver: alias(row, ['Avg>2.5', 'BbAv>2.5'])
       };
       if (!price.h || !price.d || !price.a) { skippedNoOdds++; continue; }
-      const key = `${date.toISOString().slice(0, 10)}|${home}|${away}`;
+      // The division is part of the key: two divisions can share a club name on the same day.
+      const key = [league, date.toISOString().slice(0, 10), home, away].join('|');
       if (seen.has(key)) continue;
       seen.add(key);
       matches.push({ league, date, home, away, fthg, ftag, price });
@@ -169,35 +175,51 @@ function main() {
   const rows = [];
   let errors = 0;
 
-  for (const match of matches) {
-    const homeKey = match.league + '|' + match.home;
-    const awayKey = match.league + '|' + match.away;
-    const homePast = history.get(homeKey) || [];
-    const awayPast = history.get(awayKey) || [];
-    const totals = leagueTotals.get(match.league) || { matches: 0, goals: 0 };
+  // Every match on a date is evaluated against the state *before* that date, and the whole
+  // day's results fold in afterwards. Processing row by row would let a later kickoff's
+  // features include an earlier same-day result from file order (team windows and, more
+  // importantly, the shared league averages) — a lookahead the "only what was known before
+  // kickoff" claim forbids. The in-browser lab already works this way, with a test pinning it.
+  let start = 0;
+  while (start < matches.length) {
+    let end = start + 1;
+    while (end < matches.length && +matches[end].date === +matches[start].date) end++;
+    const todays = [];
+    for (let k = start; k < end; k++) {
+      const match = matches[k];
+      const homeKey = match.league + '|' + match.home;
+      const awayKey = match.league + '|' + match.away;
+      const homePast = history.get(homeKey) || [];
+      const awayPast = history.get(awayKey) || [];
+      const totals = leagueTotals.get(match.league) || { matches: 0, goals: 0 };
 
-    if (homePast.length >= MIN_MATCHES && awayPast.length >= MIN_MATCHES && totals.matches >= MIN_LEAGUE) {
-      const lgXg = totals.goals / (2 * totals.matches);   // goals per team per match
-      const mean = list => list.reduce((sum, m) => sum + m, 0) / list.length;
-      const last = (list, field) => mean(list.slice(-WINDOW).map(m => m[field]));
-      const inputs = {
-        h_xg: last(homePast, 'gf'), h_xgot: last(homePast, 'gf'), h_xa: LG_XA,
-        h_gp: LG_GP + (lgXg - last(homePast, 'ga')), h_dw: LG_DW,
-        a_xg: last(awayPast, 'gf'), a_xgot: last(awayPast, 'gf'), a_xa: LG_XA,
-        a_gp: LG_GP + (lgXg - last(awayPast, 'ga')), a_dw: LG_DW,
-        lg_xg: lgXg, lg_xgot: lgXg, lg_xa: LG_XA, lg_gp: LG_GP, lg_dw: LG_DW, lg_n: WINDOW
-      };
-      const model = Predictor.compute(inputs);
-      if (model.error) errors++;
-      else rows.push({ match, probs: model.probabilities, lgXg, inputs });
+      if (homePast.length >= MIN_MATCHES && awayPast.length >= MIN_MATCHES && totals.matches >= MIN_LEAGUE) {
+        const lgXg = totals.goals / (2 * totals.matches);   // goals per team per match
+        const mean = list => list.reduce((sum, m) => sum + m, 0) / list.length;
+        const last = (list, field) => mean(list.slice(-WINDOW).map(m => m[field]));
+        const inputs = {
+          h_xg: last(homePast, 'gf'), h_xgot: last(homePast, 'gf'), h_xa: LG_XA,
+          h_gp: LG_GP + (lgXg - last(homePast, 'ga')), h_dw: LG_DW,
+          a_xg: last(awayPast, 'gf'), a_xgot: last(awayPast, 'gf'), a_xa: LG_XA,
+          a_gp: LG_GP + (lgXg - last(awayPast, 'ga')), a_dw: LG_DW,
+          lg_xg: lgXg, lg_xgot: lgXg, lg_xa: LG_XA, lg_gp: LG_GP, lg_dw: LG_DW, lg_n: WINDOW
+        };
+        const model = Predictor.compute(inputs);
+        if (model.error) errors++;
+        else rows.push({ match, probs: model.probabilities, lgXg, inputs });
+      }
+      todays.push({ match, homeKey, awayKey, homePast, awayPast });
     }
-
-    // Fold this match into the history afterwards, so it can never inform itself.
-    homePast.push({ gf: match.fthg, ga: match.ftag });
-    awayPast.push({ gf: match.ftag, ga: match.fthg });
-    history.set(homeKey, homePast);
-    history.set(awayKey, awayPast);
-    leagueTotals.set(match.league, { matches: totals.matches + 1, goals: totals.goals + match.fthg + match.ftag });
+    // Fold the whole day in after every match on it was evaluated.
+    for (const { match, homeKey, awayKey, homePast, awayPast } of todays) {
+      homePast.push({ gf: match.fthg, ga: match.ftag });
+      awayPast.push({ gf: match.ftag, ga: match.fthg });
+      history.set(homeKey, homePast);
+      history.set(awayKey, awayPast);
+      const totals = leagueTotals.get(match.league) || { matches: 0, goals: 0 };
+      leagueTotals.set(match.league, { matches: totals.matches + 1, goals: totals.goals + match.fthg + match.ftag });
+    }
+    start = end;
   }
 
   // ---- Scores ----
@@ -358,7 +380,11 @@ function main() {
   print('   ' + line('  … home legs', summarise(bets.valueHome)));
   print('   ' + line('  … draw legs', summarise(bets.valueDraw)));
   print('   ' + line('  … away legs', summarise(bets.valueAway)));
-  print('   ' + line('Over 2.5 when model says over', summarise(bets.overModel)));
+  // Three distinct Over 2.5 strategies, labelled exactly: overModel takes a price in every
+  // match that has one (no model filter), overValue only when the model prefers over, and
+  // valueOver only when the model beats the price by the 5% threshold.
+  print('   ' + line('Over 2.5 in every priced match', summarise(bets.overModel)));
+  print('   ' + line('  … only when the model prefers over', summarise(bets.overValue)));
   print('   ' + line('Over 2.5 value (5% edge)', summarise(bets.valueOver)));
 
   print(`\n3) The model favourite, by the price it was taken at`);

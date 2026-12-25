@@ -166,3 +166,38 @@ test('repeated lookups are cached, so the hourly request limit is not burned', a
   assert.equal(calls, afterFirst, 'the second identical lookup made no new requests');
   assert.deepEqual(second.json.inputs, first.json.inputs);
 });
+
+test('ambiguous fixture names are refused instead of filling whichever came first', async () => {
+  const { findMatches } = endpoint.helpers;
+  const list = [
+    { homeID: 1, awayID: 2, home_name: 'Mantova', away_name: 'Palermo' },
+    { homeID: 3, awayID: 4, home_name: 'Mantova Calcio', away_name: 'Palermo FC' }
+  ];
+  assert.equal(findMatches(list, 'Mantova', 'Palermo').length, 2, 'both fixtures claim the short names');
+  const fetchImpl = async (url) => ({
+    ok: true, status: 200,
+    json: async () => (url.includes('/todays-matches') ? { success: true, data: list } : { success: true, data: [] })
+  });
+  const result = await call('/api/footystats?home=Mantova&away=Palermo&date=2025-11-25', {
+    env: { FOOTYSTATS_API_KEY: 'test-key' }, fetchImpl
+  });
+  assert.equal(result.status, 409);
+  assert.equal(result.json.error, 'ambiguous_match');
+  assert.deepEqual(result.json.matches, [
+    { home: 'Mantova', away: 'Palermo' }, { home: 'Mantova Calcio', away: 'Palermo FC' }
+  ]);
+  assert.ok(!('inputs' in result.json), 'no xG is filled when the fixture is a guess');
+  // Fuller names do not disambiguate under the substring rule ("Mantova" still claims
+  // "Mantova Calcio") — refusing is the only safe answer, which is the point.
+  assert.equal(findMatches(list, 'Mantova Calcio', 'Palermo FC').length, 2);
+  // A day with a single candidate still resolves exactly.
+  assert.equal(findMatches(list.slice(0, 1), 'Mantova', 'Palermo').length, 1);
+});
+
+test('a renamed xG field cannot contradict the venue that was asked for', () => {
+  assert.equal(pickXg({ xg_for_avg_away: 1.4 }, 'home'), null, 'an away average never fills the home side');
+  assert.equal(pickXg({ xg_for_avg_home: 1.4 }, 'away'), null, 'a home average never fills the away side');
+  assert.deepEqual(pickXg({ xg_for_avg_renamed: 1.4 }, 'home'), { xg: 1.4, field: 'xg_for_avg_renamed' },
+    'a renamed average without a venue marker is still accepted');
+  assert.equal(pickXg({ xg_for_avg_visited: 1.4 }, 'home'), null);
+});

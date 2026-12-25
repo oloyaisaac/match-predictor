@@ -166,7 +166,10 @@ function scoreMatrix(lh, la, rho) {
   for (let i = 0; i <= maxGoals; i++) {
     grid[i] = [];
     for (let j = 0; j <= maxGoals; j++) {
-      const p = homePoisson[i] * awayPoisson[j] * tau(i, j);
+      // At sweep-time rhos (|rho| up to 0.16) with a large lambda a tau factor can go below
+      // zero, which would put a negative probability in the matrix. The shipped -0.04 is safe
+      // for every lambda the 20-goal cap allows; the clamp keeps the sweep honest anyway.
+      const p = Math.max(0, homePoisson[i] * awayPoisson[j] * tau(i, j));
       grid[i][j] = p;
       mass += p;
     }
@@ -317,30 +320,54 @@ function escapePattern(text) { return String(text).replace(/[.*+?^${}()|[\]\\]/g
 function parseStatsForTeams(text, homeName, awayName) {
   const source = text === null || text === undefined ? '' : String(text);
   const blank = { home: {}, away: {} };
-  const spots = [];
-  for (const [side, name] of [['home', homeName], ['away', awayName]]) {
+  const spots = name => {
     const clean = String(name === null || name === undefined ? '' : name).trim();
-    if (!clean) continue;
-    const at = source.search(new RegExp(escapePattern(clean), 'i'));
-    if (at >= 0) spots.push({ side, at });
-  }
-  if (!spots.length) return blank;                       // no names: the caller decides the side
-  if (spots.length === 1) return { ...blank, [spots[0].side]: parseStats(source.slice(spots[0].at)) };
-  spots.sort((a, b) => a.at - b.at);
-  const first = spots[0], second = spots[1];
-  return {
-    ...blank,
-    [first.side]: parseStats(source.slice(first.at, second.at)),
-    [second.side]: parseStats(source.slice(second.at))
+    if (!clean) return [];
+    const found = [];
+    for (const match of source.matchAll(new RegExp(escapePattern(clean), 'gi'))) {
+      found.push({ at: match.index, end: match.index + match[0].length });
+    }
+    return found;
   };
+  const home = spots(homeName), away = spots(awayName);
+  if (!home.length && !away.length) return blank;      // no names: the caller decides the side
+  if (!away.length) return { ...blank, home: parseStats(source.slice(home[0].at)) };
+  if (!home.length) return { ...blank, away: parseStats(source.slice(away[0].at)) };
+  // Both names appear. The cut between the halves is only safe when the two occurrences do not
+  // overlap: a team whose name contains the other's ("Manchester United" pasted with "United"
+  // typed as the away name) would otherwise put the second cut inside the first and fill the
+  // cards with each other's numbers. Sides follow the names, not the positions.
+  const pairs = [];
+  for (const h of home) for (const a of away) {
+    if (h.at < a.end && a.at < h.end) continue;        // overlapping occurrences
+    pairs.push(h.at <= a.at
+      ? { first: { side: 'home', spot: h }, second: { side: 'away', spot: a } }
+      : { first: { side: 'away', spot: a }, second: { side: 'home', spot: h } });
+  }
+  if (pairs.length) {
+    pairs.sort((x, y) => Math.min(x.first.spot.at, x.second.spot.at) - Math.min(y.first.spot.at, y.second.spot.at));
+    const { first, second } = pairs[0];
+    return {
+      ...blank,
+      [first.side]: parseStats(source.slice(first.spot.at, second.spot.at)),
+      [second.side]: parseStats(source.slice(second.spot.at))
+    };
+  }
+  // Every occurrence of one name sits inside the other's, so only the longer name is really
+  // present. The whole text is parsed for that side alone and the other card stays empty,
+  // rather than being filled with the wrong team's numbers.
+  const homeLonger = String(homeName).trim().length >= String(awayName).trim().length;
+  return homeLonger
+    ? { ...blank, home: parseStats(source.slice(home[0].at)) }
+    : { ...blank, away: parseStats(source.slice(away[0].at)) };
 }
 
 // ---- Saying the draw out loud ---------------------------------------------
 // The draw is almost never the single most likely result: over 101,523 backtested matches a
-// single result was a draw 26.8% of the time, but it was the *top* pick for the model in 0.84% of
-// them (and for the market in 0.39%). So the page says where the draw stands instead of leaving
-// the visitor to notice it never gets picked — and it flags the draw-heavy reads, which are the
-// only ones where the number has ever moved in the right direction.
+// single result was a draw 26.8% of the time, but it was the *top* pick for the model in 0.26%
+// of them (and for the market in 0.39%). So the page says where the draw stands instead of
+// leaving the visitor to notice it never gets picked — and it flags the draw-heavy reads, which
+// are the only ones where the number has ever moved in the right direction.
 function drawNote(probs, names) {
   const p = Number(probs && probs.draw) || 0;
   const home = Number(probs && probs.home) || 0;
@@ -421,23 +448,28 @@ function parseResults(text) {
 // list the fixture the other way round, in which case the goals swap with it). Rows that are
 // already settled, or that belong to another browser, are reported instead of written to.
 function pairResults(rows, parsed) {
-  const plan = { pairs: [], already: [], blocked: [], unmatched: [] };
+  const plan = { pairs: [], already: [], blocked: [], unmatched: [], ambiguous: [] };
   const used = new Set();
   const list = Array.isArray(rows) ? rows : [];
   for (const entry of Array.isArray(parsed) ? parsed : []) {
-    const straight = list.find(row => !used.has(row.id)
+    // Every candidate row, not just the first: two saved rows can both claim a pasted line
+    // ("Arsenal v Bayern" and "Arsenal v FC Bayern" both match "Arsenal 2-1 Bayern"), and
+    // writing to the first would be a guess. Ambiguous lines are reported instead of settled.
+    const straight = list.filter(row => !used.has(row.id)
       && teamsMatch(row.homeTeam, entry.home) && teamsMatch(row.awayTeam, entry.away));
-    const flipped = straight ? null : list.find(row => !used.has(row.id)
+    const flipped = straight.length ? [] : list.filter(row => !used.has(row.id)
       && teamsMatch(row.homeTeam, entry.away) && teamsMatch(row.awayTeam, entry.home));
-    const row = straight || flipped;
-    if (!row) { plan.unmatched.push(entry); continue; }
+    const candidates = straight.length ? straight : flipped;
+    if (!candidates.length) { plan.unmatched.push(entry); continue; }
+    if (candidates.length > 1) { plan.ambiguous.push({ entry, rows: candidates }); continue; }
+    const row = candidates[0];
     used.add(row.id);
     if (row.homeScore !== null && row.homeScore !== undefined) { plan.already.push({ row, entry }); continue; }
     if (row.mine === false) { plan.blocked.push({ row, entry }); continue; }
     plan.pairs.push({
       id: row.id, homeTeam: row.homeTeam, awayTeam: row.awayTeam,
-      homeScore: straight ? entry.homeScore : entry.awayScore,
-      awayScore: straight ? entry.awayScore : entry.homeScore
+      homeScore: straight.length ? entry.homeScore : entry.awayScore,
+      awayScore: straight.length ? entry.awayScore : entry.homeScore
     });
   }
   return plan;
