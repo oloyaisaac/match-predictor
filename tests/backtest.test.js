@@ -113,3 +113,23 @@ test('the Over 2.5 strategies are reported under labels that say what they do', 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('--report writes the console write-up to a file (the file the README points at)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt-r-'));
+  try {
+    makeSeason(dir);
+    const report = path.join(dir, 'reports', 'odds-backtest.md');
+    const output = execFileSync(process.execPath,
+      [SCRIPT, '--data', dir, '--window', '3', '--min-matches', '1', '--min-league', '2', '--report', report],
+      { encoding: 'utf8' });
+    assert.match(output, /Report written to/);
+    const written = fs.readFileSync(report, 'utf8');
+    // The file is the console write-up itself, not a separate summary.
+    assert.match(written, /football-data\.co\.uk closing prices/);
+    assert.match(written, /matches scored/);
+    assert.match(written, /model favourite \(all\)/);
+    assert.match(written, /Calibration/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -416,9 +416,10 @@ This collection workflow does not change or enable production calibration.
 
 Run over **101,518 matches** in 22 divisions across 11 countries, 2002–2021, against the real
 closing prices in football-data.co.uk's free season files — `scripts/backtest-odds.js`, and
-`reports/odds-backtest.md` for the full write-up (the `reports/` folder is generated locally by
-the script and kept out of Git, so regenerate it there if you want the numbers behind this
-section). The model runs through the same
+`reports/odds-backtest.md` for the full write-up (run the script with
+`--report reports/odds-backtest.md` and it writes exactly what it prints to that file; the
+`reports/` folder is ignored by Git, so regenerate it there if you want the numbers behind
+this section). The model runs through the same
 `Predictor.compute()` the page uses, fed goals in place of xG because nobody has xG for 2002.
 
 | | Model | Closing line |
