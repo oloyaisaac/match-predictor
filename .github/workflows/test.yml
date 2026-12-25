@@ -53,6 +53,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f migrations/001_match_predictions.sql
           psql -v ON_ERROR_STOP=1 -f migrations/002_scorelines.sql
           psql -v ON_ERROR_STOP=1 -f migrations/003_rate_limit_raw_forecasts.sql
+          psql -v ON_ERROR_STOP=1 -f migrations/004_rate_limit_scopes.sql
           psql -v ON_ERROR_STOP=1 -f tests/sql/migrations-smoke.sql
 
       - name: index.html is served as-is (no build artefacts expected)

@@ -84,7 +84,8 @@ Press **⬇ Fill xG from FootyStats**, above the team cards, and:
 - that endpoint runs on the server, holds `FOOTYSTATS_API_KEY`, looks the fixture up in that day's
   matches, and reads each club's last-6 xG average (`xg_for_avg_overall`, or the home/away split
   when *venue-specific mode* is ticked);
-- the two xG boxes fill, **`Matches sampled`** is set to 6 to match the sample the feed used, and
+- the two xG boxes fill, **`Matches sampled`** is set from the sample the feed returned (5, 6 or 10
+  — the nearest to the model's 6), and
   the prediction redraws.
 
 What it will not do is pretend. xGOT, xA, goals prevented and duels won are not in FootyStats, so
@@ -194,12 +195,19 @@ the six correct scores first, then the four grouped markets (the model's favouri
 favourite double chance, the goals line and BTTS) — is shown with three numbers: the model's
 percentage, **Needs**, and a box for the price the shop is offering.
 
-**Needs is 100 ÷ the percentage**, and it is the only arithmetic that decides whether a bet is
-worth taking. An 11.2% scoreline needs **8.93 or better**; at 6.00 the same bet loses roughly a
-third of the stake on every ticket, however the match turns out. Type the price you can get and
-the row turns green (`✓ worth it · +12%`) or red (`✗ short · −33%`), and the banner at the top of
-the panel names the strongest playable price — or says, in as many words, *no bet at these
-prices*.
+**Needs is 100 ÷ the percentage**, and it is the only arithmetic that decides whether a price
+clears the model's line. An 11.2% scoreline needs **8.93 or better**; at 6.00 the same bet
+loses roughly a third of the stake on every ticket, *if the model's 11.2% is right*. Type the
+price you can get and the row turns green (`✓ clears fair line · +12% if right`) or red
+(`✗ under fair line · −33% if right`), and the banner at the top of the panel names the
+strongest price the model likes — or says, in as many words, *no bet at these prices*.
+
+Every verdict is deliberately conditional, because the model's percentages are estimates and
+the model's own record against real prices is negative: a **reality check sits inside the
+panel** — over 101,523 backtested matches against real closing prices, this model's picks
+returned −3.0% at the best available price, its "beats-the-price" picks −6.0%, and the closing
+line out-predicted it. A green verdict means the price clears the model's fair line — a filter
+for checking the match further, **never proof of an edge**.
 
 Why the panel exists: the model's top three scorelines landed in **29.1%** of the saved matches
 against the 28.2% it claimed, so the percentages are honest — but correct-score is the
@@ -408,7 +416,9 @@ This collection workflow does not change or enable production calibration.
 
 Run over **101,523 matches** in 22 divisions across 11 countries, 2002–2021, against the real
 closing prices in football-data.co.uk's free season files — `scripts/backtest-odds.js`, and
-`reports/odds-backtest.md` for the full write-up. The model runs through the same
+`reports/odds-backtest.md` for the full write-up (the `reports/` folder is generated locally by
+the script and kept out of Git, so regenerate it there if you want the numbers behind this
+section). The model runs through the same
 `Predictor.compute()` the page uses, fed goals in place of xG because nobody has xG for 2002.
 
 | | Model | Closing line |
@@ -436,8 +446,8 @@ closing prices in football-data.co.uk's free season files — `scripts/backtest-
   matches: better log loss and draw Brier on both halves of the sample, in 18 of 22 divisions, and
   the draw now reads 26.8% against 26.8% actual. The four divisions that prefer the old value are
   the genuine grinds (Serie B, Ligue 2, Segunda, Serie A) — a league-aware value would need more
-  evidence than this sample gives. The fix moves the default card's floors: **1–1 needs 8.42**, not
-  8.23; 2–2 needs 16.23; X2 needs 1.64.
+  evidence than this sample gives. On the current default card the floors are: **1–1 needs 8.70**;
+  2–2 needs 15.67; X2 needs 1.59.
 
 ### Settling a matchday from one paste
 
@@ -491,21 +501,26 @@ Without both variables the page predicts exactly as before and the save button s
 configured.
 
 For a fresh database apply [`migrations/001_match_predictions.sql`](migrations/001_match_predictions.sql)
-with the Supabase SQL editor or migration tooling, followed by `002_scorelines.sql` and
-`003_rate_limit_raw_forecasts.sql`. For an existing installation apply 002 and 003.
+with the Supabase SQL editor or migration tooling, followed by `002_scorelines.sql`,
+`003_rate_limit_raw_forecasts.sql` and `004_rate_limit_scopes.sql`. For an existing installation
+apply 002, 003 and 004.
 Back up the database before applying migrations. The schema denies direct anonymous access;
 the server uses the service-role key.
 
 ### Limits worth knowing
 
-- The page loads the 200 newest saved rows (500 at most); the history panel only compares what it loaded.
-- On Vercel, AI and prediction endpoints use a shared Supabase fixed-window limiter
-  (8 AI, 30 prediction writes, 120 reads per IP per 10 minutes). Vercel supplies
+- The page loads the 300 newest saved rows (500 at most); the history panel only compares what it loaded.
+- On Vercel, AI, prediction, FootyStats and Football Charts endpoints use a shared Supabase
+  fixed-window limiter (8 AI, 30 prediction writes, 120 prediction reads, 30 FootyStats lookups,
+  120 Football Charts requests per IP per 10 minutes). Vercel supplies
   `x-vercel-forwarded-for`; only a valid single address is accepted. An unavailable limiter
-  fails closed with 503. Vercel must be the trusted edge; an upstream proxy may make many
-  users share its address. Off Vercel the development-only limiter is per-process and must
-  not be used as a production security boundary. The database stores an HMAC of the address,
-  not the address itself; expired rows are cleaned opportunistically. Fixed windows allow
+  fails closed with 503 (the FootyStats and Football Charts endpoints fall back to a
+  per-process window only when Supabase is not configured at all). Vercel must be the trusted
+  edge; an upstream proxy may make many users share its address. Off Vercel the
+  development-only limiter is per-process and must not be used as a production security
+  boundary. The database stores an HMAC of the address, not the address itself (set the
+  optional `RATE_LIMIT_HMAC_SECRET` environment variable to keep that digest key separate from
+  the service-role key); expired rows are cleaned opportunistically. Fixed windows allow
   bursts across window boundaries and IP-based limits are not a substitute for authentication.
 - Percentages are rounded to one decimal before they are compared, which is exactly the number on screen.
 - Team names accept letters, numbers, spaces and `. & ' ( ) / + -` (60 characters); dates must be real
@@ -536,17 +551,22 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-118 tests across seven files. The page-level ones load `index.html` and check what
+150 tests across twenty-one files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
 both directions and equals 1.00 at league-average inputs, goals prevented accepts
 its full −50–50 range, the price gate draws six scores plus four grouped markets
-with `needs = 1 / p` on every row, a pasted Sofascore line is parsed into the five
+with `needs = 1 / p` on every row and never claims a bet is good (the reality check
+and the conditional verdict strings are pinned), typed gate prices do not carry into
+a different match, the "as it stood" history excludes matches settled after the
+prediction was saved, a pasted Sofascore line is parsed into the five
 numbers (including `xG` vs `xGOT`, decimal commas, a negative goals prevented, and a
-two-team block split by the team names), and the FootyStats endpoint answers
-correctly with no key, with a bad request, with a fixture that is not there, with an
-API that is down, and from its own five-minute cache. Two further tests guard the promises in
+two-team block split by the team names — including a name that contains the other's),
+a pasted matchday that matches two saved rows is refused rather than guessed, and the
+FootyStats endpoint answers correctly with no key, with a bad request, with a fixture
+that is not there, with an ambiguous fixture, with an API that is down, and from its
+own five-minute cache. Two further tests guard the promises in
 this README: that `index.html` references no external resource, and that it keeps a
 single inline `<script>` (the form the harness can evaluate).
 

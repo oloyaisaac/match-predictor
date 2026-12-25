@@ -201,9 +201,14 @@ function deltaPoints(delta) {
 function calibrated(probabilities, calibration) {
   const given = probabilities || {};
   const delta = key => Number(calibration?.groups?.[key]?.delta) || 0;
-  const move = (value, shift) => (Number.isFinite(Number(value))
-    ? expit(logit(squash(Number(value), 0.002, 0.998)) + shift)
-    : 0);
+  // A zero delta must not touch the number at all: the squash/logit/expit round-trip would
+  // otherwise pull anything outside [0.2%, 99.8%] slightly inward even with no correction.
+  const move = (value, shift) => {
+    const v = Number(value);
+    if (!Number.isFinite(v)) return 0;
+    if (!shift) return v;
+    return expit(logit(squash(v, 0.002, 0.998)) + shift);
+  };
 
   const over25 = move(given.over25, delta('goals'));
   const btts = move(given.btts, delta('btts'));

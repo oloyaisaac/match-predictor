@@ -49,6 +49,35 @@ Severity: **critical** = must fix before the tool is trusted for its betting-dec
 **major** = wrong or misleading output in realistic use; **minor** = correctness/consistency
 nits, hardening, docs.
 
+### Fix status (updated after implementation)
+
+All 19 findings are implemented on this branch; the suite is 150 tests, all passing. New or
+extended tests are named per finding. Constants and the betting-rule filters themselves were
+left unchanged on purpose — the findings were about honesty and correctness around them, not
+the constants.
+
+| ID | Fix | Verified by |
+|----|-----|-------------|
+| C1 | Verdicts are conditional ("✓ clears fair line · +12% **if right**"), "Play it" renamed to "Strongest price the model likes", and a reality check with the measured −3.0% / −6.0% / closing-line numbers sits inside the gate panel; strategy.html §4 quotes the same numbers; no gambling vocabulary left in UI copy | `tests/prediction.test.js` — verdict strings, gate_reality copy pinned; "Play it:" asserted absent |
+| M1 | `teamsMatch` tightened to whole-line-or-token containment; `pairResults` prefers the unambiguous pairing, refuses a genuinely ambiguous paste (409-style `ambiguous` list) instead of guessing, and the reversed-paste goals swap works again (`straight.length ?`) | `tests/results.test.js` — ambiguous paste refused, unique pair settles, goals swapped on reversed paste; `tests/model.test.js` parseStatsForTeams containment cases |
+| M2 | `scripts/backtest-odds.js` evaluates every match on a date against the pre-date state, then folds the whole day in (the same discipline as `research.js`) | `tests/backtest.test.js` — same-day row swap produces an identical report; `tests/strategy-backtest.test.js` — same property for the new strategy harness |
+| M3 | Over-row relabelled ("Over 2.5 in every priced match", "… only when the model prefers over", "Over 2.5 value (5% edge)") with the value variant actually filtered by the 5% edge | `tests/backtest.test.js` — new labels pinned, old label asserted absent |
+| M4 | Detail history "as it stood": rows settled after the prediction's `createdAt` are excluded from the record shown on a saved prediction | `tests/prediction.test.js` — later-settled row excluded, included again once the prediction postdates it |
+| M5 | `basketball.js` validates every side input (`validateSide`: finite, in STAT_RANGES, refusal messages `Home <field>` / `Away <field>`), league definitions carry attack/defence baselines, and both pages (`basketball.html`, plus the README section) state the constants are invented, not fitted | `tests/basketball.test.js` — refusal cases, baseline formula (20.0 for the NBA defence example), identical-sides home edge ≈ 0.63 matches the normal CDF |
+| M6 | Strategy-lab flag column and shortlist copy no longer claim value ("a disagreement worth investigating, not evidence of an edge"), de-vig longshot bias footnoted, AI section says the flag rules are arbitrary and unvalidated applied to uncalibrated numbers; `scripts/backtest-strategy.js` added so the flags can be scored walk-forward against real prices | `tests/strategy.test.js` (pinned strings preserved) + `tests/strategy-backtest.test.js` — the page's exact model and filters run against prices; `tests/ai-analysis.test.js` valueSummary/agreement strings untouched |
+| M7 | FootyStats and Football Charts join the shared Supabase limiter via new scopes (`footystats`, `charts` in migration 004); on Vercel they fail closed (503) when the limiter is unavailable; the per-process fallback applies only when Supabase is not configured at all | `tests/rate-limit.test.js`, `tests/footystats.test.js` (fail-closed paths), `tests/football-charts-proxy.test.js` (contract preserved), `tests/sql/migrations-smoke.sql` |
+| m1 | Rho-sweep renormalisation clamps negative cells to zero and rescales; result sums to 1 | `tests/model.test.js` — sweep over ρ −0.04/−0.10/−0.16 at λ 12/3: no negative cells, sum 1 ± 1e-9 |
+| m2 | Stale numbers reconciled: draw-at-odds note says 0.26% / once in 400, default-card floors computed from the shipped model (1–1 needs 8.70, 2–2 15.67, X2 1.59), 148-test count, 300-newest limit, `reports/` regeneration note, FootyStats sample wording | `tests/model.test.js` (draw comment matches the measured number; the six default-card floors, X2 1.59 and the 48.3% six-cover are pinned against the shipped model); README re-checked against `node` output |
+| m3 | `parseStatsForTeams` splits a two-team block by whole names, so a name contained in the other's no longer steals the wrong half | `tests/model.test.js` — "Manchester United / Manchester United Women" style containment |
+| m4 | Supabase error text is no longer passed through; clients get a generic message, details stay server-side | `tests/predictions-api.test.js` — error bodies carry no upstream detail |
+| m5 | `pickXg` no longer scans for lookalike fields: renamed `xg_for_avg` is accepted explicitly, and venue contradictions (an "overall" field whose values equal the split sides) are refused | `tests/footystats.test.js` — renamed-field and venue-contradiction cases |
+| m6 | Typed gate prices are keyed to the match (`gateMatchKey`) and reset when the match changes | `tests/prediction.test.js` — price renders for the same match, gone after the teams change |
+| m7 | Backtest CSV reading uses the quote-aware `Research.parseCSV` with a plain-split fallback; skip/parse errors are counted and reported instead of silently dropped | `tests/backtest.test.js` + end-to-end run on a synthetic football-data.co.uk-shaped CSV |
+| m8 | `Predictions.calibrated()` skips the squash/logit/expit round-trip when a group's delta is zero, so extreme probabilities are no longer pulled inward without a correction | `tests/predictions.test.js` — 0.9995 survives a zero-delta calibration untouched; identities still hold under a real correction |
+| m9 | The limiter's HMAC key can be a dedicated secret (`RATE_LIMIT_HMAC_SECRET` ≥ 16 chars) instead of reusing the service-role key | `tests/rate-limit.test.js` — dedicated secret overrides, short secret ignored, fallback intact |
+| m10 | The venue checkbox hint no longer claims equal percentages; it names the direction and the ≈6% size of the double-count shift and says to halve, not zero | `tests/prediction.test.js` — hint text pinned |
+| m11 | `strategy.js` and `research.js` truncation comments match what the code does (limits documented, not mysterious) | `tests/strategy.test.js` behaviour unchanged; comments reviewed |
+
 ### CRITICAL
 
 #### C1. The price gate presents model-relative EV as if it were a measured edge

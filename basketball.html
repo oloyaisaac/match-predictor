@@ -304,6 +304,14 @@
   <!-- RESULTS -->
   <div class="card results">
     <h2>📊 Match Prediction &amp; Expected Scores</h2>
+    <p style="margin:0 0 10px;font-size:.8rem;color:#d29922;border-left:3px solid #d29922;padding-left:10px;">
+      ⚠ This basketball model has <b>never been backtested</b> and its constants (expansion
+      factors, defensive baselines, home advantage) are estimates, not measurements. Its
+      probabilities and "fair odds" are uncalibrated — far less trustworthy than the football
+      model's numbers, which carry a 101,523-match validation. Treat everything below as a
+      toy demonstration, not a basis for a wager.
+    </p>
+    <div id="model_error" role="alert" style="display:none;color:#ffaaa0;margin:0 0 10px;font-size:.85rem;"></div>
     <div class="score-box">
       <div class="score-card">
         <div class="v" id="res_score_h">–</div>
@@ -445,7 +453,19 @@ function calc(){
     }
   };
 
-  const res = BasketballPredictor.calculateFromLineupLeaders(input);
+  let res;
+  try {
+    res = BasketballPredictor.calculateFromLineupLeaders(input);
+    document.getElementById("model_error").style.display = "none";
+    document.getElementById("model_error").textContent = "";
+  } catch (err) {
+    // The model refuses impossible inputs (negative sums, text in a number box); show the
+    // named problem instead of rendering NaN percentages.
+    const box = document.getElementById("model_error");
+    box.textContent = "⚠ " + err.message;
+    box.style.display = "block";
+    return;
+  }
 
   // Scores
   document.getElementById("res_score_h").textContent = res.expScoreHome.toFixed(1);

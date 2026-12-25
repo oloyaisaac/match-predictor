@@ -176,3 +176,18 @@ test('saved percentage boundaries are unambiguous', () => {
     assert.equal(Predictions.fractionOf({ p_over25: percent }, 'over25'), fraction);
   }
 });
+
+test('a zero delta leaves extreme probabilities untouched (no round-trip squash)', () => {
+  const empty = Predictions.fitCalibration([]);
+  const extreme = { over25: 0.9995, under25: 0.0005, btts: 0.9995, home: 0.9999 };
+  const out = Predictions.calibrated(extreme, empty);
+  assert.equal(out.over25, 0.9995, 'no inward pull when no correction applies');
+  assert.equal(out.btts, 0.9995);
+  assert.equal(out.home, 0.9999);
+  // With a real correction the clamp still protects the round-trip.
+  const rows = Array.from({ length: 60 }, (_, i) => settled(i + 1, { over25: 70 }));
+  const strong = Predictions.fitCalibration(rows);
+  const moved = Predictions.calibrated({ over25: 0.9995, under25: 0.0005 }, strong);
+  assert.ok(moved.over25 > 0 && moved.over25 < 1 && Number.isFinite(moved.over25));
+  assert.ok(Math.abs(moved.over25 + moved.under25 - 1) < 1e-12);
+});

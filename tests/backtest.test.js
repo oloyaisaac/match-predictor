@@ -61,3 +61,55 @@ test('a directory with no price columns scores nothing instead of guessing', () 
 test('the script refuses to run without a data directory', () => {
   assert.throws(() => execFileSync(process.execPath, [SCRIPT], { encoding: 'utf8', stdio: 'pipe' }));
 });
+
+// A season with two same-day matches: under day-grouped evaluation both are scored against
+// the state before the date, so the file order within a day cannot change the report.
+function makeTwoADay(dir, swap) {
+  const teams = ['Alpha FC', 'Beta FC', 'Gamma FC', 'Delta FC'];
+  const lines = [HEADER];
+  const day = (n, home, away, hg, ag) =>
+    lines.push(`E0,${String(n).padStart(2, '0')}/08/19,${home},${away},${hg},${ag},${hg > ag ? 'H' : hg === ag ? 'D' : 'A'},1.9,3.5,4.2,2.0,3.6,4.4,1.85,3.4,4.1,1.9,1.85`);
+  for (let n = 1; n <= 12; n += 2) {
+    const home1 = teams[n % 4], away1 = teams[(n + 1) % 4];
+    const home2 = teams[(n + 2) % 4], away2 = teams[(n + 3) % 4];
+    const hg1 = (n * 7) % 4, ag1 = (n * 3) % 3, hg2 = (n * 5) % 3, ag2 = (n * 11) % 4;
+    day(n, home1, away1, hg1, ag1);
+    day(n, home2, away2, hg2, ag2);
+    if (swap && n === 9) { lines.splice(lines.length - 2, 2, lines[lines.length - 1], lines[lines.length - 2]); }
+  }
+  fs.mkdirSync(path.join(dir, 'eng', '2019-2020'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'eng', '2019-2020', 'E0.csv'), lines.join('\n') + '\n');
+  return dir;
+}
+
+test('same-day matches cannot inform each other, whatever order the files list them', () => {
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'bt-a-'));
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'bt-b-'));
+  try {
+    makeTwoADay(dirA, false);
+    makeTwoADay(dirB, true);
+    const run = dir => execFileSync(process.execPath, [SCRIPT, '--data', dir, '--window', '3', '--min-matches', '1', '--min-league', '2'], { encoding: 'utf8' });
+    const outA = run(dirA), outB = run(dirB);
+    const scored = Number(outA.match(/(\d+) matches scored/)[1]);
+    assert.ok(scored > 0, 'the season produced scoreable matches');
+    // The only difference allowed between the two runs is the directory name in the banner.
+    assert.equal(outA.replace(/bt-a-\w+/g, 'dir'), outB.replace(/bt-b-\w+/g, 'dir'), 'swapping same-day rows changes nothing');
+  } finally {
+    fs.rmSync(dirA, { recursive: true, force: true });
+    fs.rmSync(dirB, { recursive: true, force: true });
+  }
+});
+
+test('the Over 2.5 strategies are reported under labels that say what they do', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bt-c-'));
+  try {
+    makeSeason(dir);
+    const output = execFileSync(process.execPath, [SCRIPT, '--data', dir, '--window', '3', '--min-matches', '1', '--min-league', '2'], { encoding: 'utf8' });
+    assert.match(output, /Over 2\.5 in every priced match/, 'the unfiltered bucket is named as such');
+    assert.match(output, /only when the model prefers over/, 'the model-filtered bucket is reported too');
+    assert.match(output, /Over 2\.5 value \(5% edge\)/);
+    assert.doesNotMatch(output, /Over 2\.5 when model says over/, 'the old misleading label is gone');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

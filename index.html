@@ -190,7 +190,7 @@
 
   <div class="venue-bar">
     <label><input type="checkbox" id="venue_split"> <b>These numbers are from home/away-only matches</b>
-      <span class="hint">— the home team's home games and the away team's away games, i.e. the venue filter on Sofascore. Leave it off if they are the team's overall averages.</span></label>
+      <span class="hint">— the home team's home games and the away team's away games, i.e. the venue filter on Sofascore. Leave it off if they are the team's overall averages: ticking it while entering overall averages shifts the expected goals by roughly 6%, because the venue adjustment is then applied a second time.</span></label>
     <div class="mini" id="venue_hint"></div>
   </div>
 
@@ -388,6 +388,7 @@
     <p class="hint" style="margin-top:0;">A bet only pays if the shop's price beats <b>100 ÷ the percentage</b> — that is the <b>Needs</b> column below. Under it, the same bet loses in the long run even when it wins tonight. Type the price you can actually get and this panel scores it for you.</p>
     <div class="gate" id="gate" hidden>
       <div class="gate-verdict" id="gate_verdict" role="status" aria-live="polite"></div>
+      <p class="hint" id="gate_reality">Reality check: over 101,523 backtested matches against real closing prices, this model's picks returned −3.0% at the best available price, its “beats-the-price” picks −6.0%, and the closing line out-predicted it. A green verdict means the price clears the model's fair line — a filter for checking the match further, never proof of an edge.</p>
 
       <h3>Correct scores — the six most likely</h3>
       <div style="overflow-x:auto;">
@@ -660,8 +661,10 @@ async function fetchFootyStats(){
     if(body.sample) document.getElementById('lg_n').value = body.sample;
     if(filled.length) calc();
     status.className = 'mini ' + (filled.length ? 'hit' : 'miss');
+    const fields = body.fields && Object.keys(body.fields).length
+      ? ' (FootyStats field: ' + [...new Set(Object.values(body.fields))].join(', ') + ')' : '';
     status.textContent = filled.length
-      ? 'xG filled from FootyStats (last ' + (body.sample || 6) + ' matches): ' + filled.join(', ')
+      ? 'xG filled from FootyStats (last ' + (body.sample || 6) + ' matches' + fields + '): ' + filled.join(', ')
         + '. Still to type: xGOT, xA, goals prevented, duels won — paste them below.'
       : 'FootyStats found the fixture but had no xG for it.';
   }catch(error){
@@ -713,12 +716,14 @@ function renderWorth(probabilities){
 }
 
 // ---- The price gate: what to do with the numbers above -------------------
-// Nothing here changes a prediction — it judges prices. A bet is worth taking only when the
-// price beats 100 / percentage (Predictor.gate), so the panel scores each line against the
-// number it needs and says plainly whether to play it. It sits under the scorelines because
-// that is the point where "1-1, 11.2%" turns into a decision.
+// Nothing here changes a prediction — it judges prices. A row shows what the price pays *if
+// the model's percentage is right* (Predictor.gate): green when the price beats 100 / p, red
+// when it does not, never a claim that the bet is good — the model's own record against
+// closing prices is negative (the reality check under the panel says so in numbers). It sits
+// under the scorelines because that is the point where "1-1, 11.2%" turns into a decision.
 let gateRows = [];       // {key, label, p, kind} for the match on screen, in table order
-const gatePrices = {};   // key -> the price the visitor typed; survives a recompute
+let gatePrices = {};     // key -> the price the visitor typed; survives a recompute
+let gateMatchKey = '';   // the two team names the typed prices belong to
 
 function gateNeeds(p){
   const needs = Predictor.fairPrice(p);
@@ -729,9 +734,12 @@ function gateVerdictCell(p, key){
   const judged = Predictor.gate(p, gatePrices[key]);
   if(!judged) return '<span class="mini">type a price</span>';
   const ev = judged.ev * 100;
+  // Conditional by design: the verdict says what the price pays *if the model's percentage is
+  // right*. It never says the bet is good — the model's own record against closing prices is
+  // negative (see the reality check under the banner).
   return judged.pass
-    ? `<span class="hit">✓ worth it · ${ev >= 0 ? '+' : ''}${ev.toFixed(0)}%</span>`
-    : `<span class="miss">✗ short · ${ev.toFixed(0)}%</span>`;
+    ? `<span class="hit">✓ clears fair line · ${ev >= 0 ? '+' : ''}${ev.toFixed(0)}% if right</span>`
+    : `<span class="miss">✗ under fair line · ${ev.toFixed(0)}% if right</span>`;
 }
 
 function gateRowHTML(row){
@@ -767,13 +775,14 @@ function refreshGate(){
   if(best){
     box.classList.add('say-pass');
     const others = judged > 1 ? ` It is the strongest of the ${judged} prices you typed; anything else on this match is below the line or worth less.` : '';
-    box.innerHTML = `<b>Play it: ${escapeHTML(best.row.label)} at ${gatePrices[best.row.key].toFixed(2)}.</b> `
-      + `The model says it is worth ${gateNeeds(best.row.p)}, so this price pays ${(best.judged.ev * 100).toFixed(0)}% more than the chance is worth.${others}`;
+    box.innerHTML = `<b>Strongest price the model likes: ${escapeHTML(best.row.label)} at ${gatePrices[best.row.key].toFixed(2)}.</b> `
+      + `The model says it needs ${gateNeeds(best.row.p)}, so the price pays ${(best.judged.ev * 100).toFixed(0)}% more than the chance is worth — <b>if the model's percentage is right</b>. `
+      + `The model's own record against closing prices is negative (see the reality check below), so treat this as a match worth checking, not a bet to place.${others}`;
     return;
   }
   if(judged){
     box.classList.add('say-fail');
-    box.innerHTML = '<b>No bet at these prices.</b> Every price you typed is under the Needs column, so the shop is paying less than the chance is worth — a losing bet even on the night it lands. '
+    box.innerHTML = '<b>No bet at these prices — on the model\'s numbers.</b> Every price you typed is under the Needs column, so the shop is paying less than the chance is worth, and the model\'s picks have historically lost to the closing line anyway. '
       + 'Either find a bigger price or leave the match alone.';
     return;
   }
@@ -793,6 +802,12 @@ function renderGate(model, probs){
 
   const hName = document.getElementById('h_name').value || 'Home';
   const aName = document.getElementById('a_name').value || 'Away';
+
+  // A price typed for one match must not silently score another: when the two team names
+  // change, every typed price is dropped so the next match starts clean. (The price boxes
+  // re-render empty, so what was carried is always visible, never assumed.)
+  const matchKey = hName + ' ⟂ ' + aName;
+  if (matchKey !== gateMatchKey) { gatePrices = {}; gateMatchKey = matchKey; }
 
   gateRows = Predictor.topScorelines(model.grid, 6).map(s => ({
     key: 'score_' + s.home + '_' + s.away, label: s.home + '–' + s.away, p: s.p, kind: 'score'
@@ -1128,7 +1143,16 @@ function detailPrediction(row){
 }
 
 function detailHistory(row){
-  const earlier = state.rows.filter(other => Number(other.id) < Number(row.id));
+  // The record "exactly as it stood": an earlier row counts only if its score was entered
+  // before this prediction was saved. A match saved before but settled afterwards must not
+  // leak a result the visitor could not have known at the time. (Old rows without a parseable
+  // createdAt keep the id-only fallback; the API always supplies createdAt.)
+  const created = Date.parse(row.createdAt);
+  const earlier = state.rows.filter(other => {
+    if (Number(other.id) >= Number(row.id)) return false;
+    if (!Number.isFinite(created)) return true;
+    return other.settledAt ? Date.parse(other.settledAt) < created : false;
+  });
   const rows = Predictions.groupHistory(earlier, row.probabilities, MINIMUM_HISTORY);
   const seen = rows.filter(entry => entry.total);
   if(!seen.length){
@@ -1162,7 +1186,7 @@ function detailMarkup(row){
         </section>
         <section class="wide">
           <h3>🔁 What these same percentages had done before this match</h3>
-          <p class="mini" style="margin-top:0;">Only matches saved before this one are counted, so this is exactly what the record said when the prediction was made.</p>
+          <p class="mini" style="margin-top:0;">Only matches saved <em>and settled</em> before this one are counted, so this is exactly what the record said when the prediction was made.</p>
           ${detailHistory(row)}
         </section>
       </div>
@@ -1422,6 +1446,7 @@ function planNotes(plan){
   if(plan.already.length) notes.push(plan.already.length + ' already settled (' + plan.already.map(x => x.row.homeTeam + ' v ' + x.row.awayTeam).join(', ') + ')');
   if(plan.blocked.length) notes.push(plan.blocked.length + ' saved from another browser (' + plan.blocked.map(x => x.row.homeTeam + ' v ' + x.row.awayTeam).join(', ') + ')');
   if(plan.unmatched.length) notes.push(plan.unmatched.length + ' with no saved row (' + plan.unmatched.map(x => x.home + ' ' + x.homeScore + '–' + x.awayScore + ' ' + x.away).join(', ') + ')');
+  if(plan.ambiguous && plan.ambiguous.length) notes.push(plan.ambiguous.length + ' matched more than one saved row, so nothing was written (' + plan.ambiguous.map(x => x.entry.home + ' v ' + x.entry.away).join(', ') + ') — settle those rows individually');
   return notes.join('. ');
 }
 

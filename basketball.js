@@ -30,6 +30,13 @@ const EXPANSION_FACTORS = {
     leaguePts: 114.0,
     leagueReb: 44.0,
     leagueAst: 26.0,
+    // Top-5 baselines the defensive-disruption index is measured against. Kept per league:
+    // a league-agnostic baseline biased EuroLeague defences (EuroLeague teams collect fewer
+    // rebounds than NBA teams). Values are estimates, not measurements — the model itself
+    // has never been backtested.
+    defStl: 4.0,
+    defBlk: 3.0,
+    defReb: 26.0,
     homeAdvantage: 2.8,
     marginStd: 11.5,
     totalStd: 16.0
@@ -42,11 +49,33 @@ const EXPANSION_FACTORS = {
     leaguePts: 82.0,
     leagueReb: 34.0,
     leagueAst: 18.5,
+    // Rebound baseline scaled from the NBA share (~26/44 of team rebounds); steals and
+    // blocks are estimates — EuroLeague games are shorter and block more.
+    defStl: 3.2,
+    defBlk: 3.4,
+    defReb: 20.0,
     homeAdvantage: 3.2,
     marginStd: 10.0,
     totalStd: 13.5
   }
 };
+
+// Accepted ranges for the sixteen per-team inputs. Anything outside them is refused with the
+// field name instead of propagating NaN into the probabilities.
+const STAT_RANGES = {
+  topPtsSum: [0, 200], topRebSum: [0, 100], topAstSum: [0, 100], topFgmSum: [0, 100],
+  top3pmSum: [0, 60], topStlSum: [0, 30], topBlkSum: [0, 30], topTovSum: [0, 40]
+};
+
+function validateSide(side, label) {
+  if (!side || typeof side !== 'object' || Array.isArray(side)) throw new Error(label + ' stats are missing.');
+  for (const [key, [min, max]] of Object.entries(STAT_RANGES)) {
+    const value = side[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+      throw new Error(`${label} ${key} must be a number between ${min} and ${max}.`);
+    }
+  }
+}
 
 /**
  * Calculate team projection directly from the Sofascore Lineups "Top Players" tab
@@ -59,9 +88,14 @@ function calculateFromLineupLeaders(input) {
   const cfg = typeof input.league === 'string' && EXPANSION_FACTORS[input.league]
     ? EXPANSION_FACTORS[input.league]
     : Object.assign({}, EXPANSION_FACTORS.nba, input.league || {});
+  if (!cfg || typeof cfg !== 'object' || typeof cfg.leaguePts !== 'number') {
+    throw new Error('league must be "nba", "euroleague" or an object of model constants.');
+  }
 
   const home = input.home;
   const away = input.away;
+  validateSide(home, 'Home');
+  validateSide(away, 'Away');
 
   // 1. Raw leader offensive output
   const rawHomeOffense = home.topPtsSum * 0.70 + (home.topFgmSum * 2.0) * 0.20 + (home.top3pmSum * 3.0) * 0.10;
@@ -75,10 +109,11 @@ function calculateFromLineupLeaders(input) {
   const shrunkAwayOff = shrink(rawAwayOffense, baselineTopPts, 15, 6);
 
   // 2. Defensive Disruptions (Steals, Blocks, Rebounds, Opponent Turnovers)
-  // Steals & Blocks disrupt the opponent's shooting efficiency
+  // Steals & Blocks disrupt the opponent's shooting efficiency. The baseline is the league's
+  // own average top-5 output, so the factor reads 1.0 for an average defence in either league.
   const homeDefPower = (home.topStlSum * 1.5) + (home.topBlkSum * 1.2) + (home.topRebSum * 0.4);
   const awayDefPower = (away.topStlSum * 1.5) + (away.topBlkSum * 1.2) + (away.topRebSum * 0.4);
-  const avgDefPower = (4.0 * 1.5) + (3.0 * 1.2) + (26.0 * 0.4); // ~20.0 baseline
+  const avgDefPower = (cfg.defStl * 1.5) + (cfg.defBlk * 1.2) + (cfg.defReb * 0.4); // ~20.0 in the NBA
 
   // Defensive adjustment factor (1.0 = avg, >1.0 reduces opponent scoring)
   const homeDefFactor = Math.max(0.85, Math.min(1.15, 1.0 + (homeDefPower - avgDefPower) / 100));

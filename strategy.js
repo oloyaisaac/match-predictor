@@ -14,12 +14,20 @@ function calculate(x){
   const a=Math.min(5,Math.max(.1,x.leagueAway*aAttack*hDefense));
   let ph=Math.exp(-h), H=0,D=0,A=0;
   for(let i=0;i<=30;i++){let pa=Math.exp(-a);for(let j=0;j<=30;j++){const p=ph*pa;if(i>j)H+=p;else if(i===j)D+=p;else A+=p;pa*=a/(j+1);}ph*=h/(i+1);}
+  // Renormalise the truncated grid, so the three-way split adds to exactly 1 even though the
+  // summation stops at 30 goals (the tail beyond that is ~1e-15 at these rates, not zero).
+  const three=H+D+A||1;H/=three;D/=three;A/=three;
   const under=Math.exp(-(h+a))*(1+h+a+(h+a)**2/2),btts=(1-Math.exp(-h))*(1-Math.exp(-a));
   return {homeGoals:h,awayGoals:a, probabilities:[[H,D,A],[1-under,under],[btts,1-btts]]};
 }
 function compare(probabilities,odds,eligible){
   if(odds.every(v=>v===null))return null;
   if(odds.some(v=>typeof v!=='number'||!Number.isFinite(v)||v<=1||v>1000))throw new Error('Enter all decimal odds in a market, each greater than 1 and at most 1000, or leave the whole market blank.');
+  // De-vigging: the margin is removed by scaling the inverse odds equally (proportional
+  // method). That is simple and consistent, but bookmakers load more margin on less likely
+  // outcomes, so the resulting market probability is least reliable on long prices. The flag
+  // below therefore says "the model disagrees with the market by 5+ points", not "this is
+  // value" — nothing here has been validated for profit.
   const total=odds.reduce((s,o)=>s+1/o,0);
   return odds.map((o,i)=>{const market=(1/o)/total,edge=probabilities[i]-market,ev=probabilities[i]*o-1;return {market,edge,ev,flag:eligible&&edge>=.05&&ev>=.05};});
 }

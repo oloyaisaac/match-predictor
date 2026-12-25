@@ -67,3 +67,47 @@ test('HTML file has the lineup inputs matching the user screenshot', () => {
   assert.ok(html.includes('T. Jerome'));
   assert.ok(html.includes('B. Miller'));
 });
+
+const goodSide = {
+  topPtsSum: 77.5, topRebSum: 30.2, topAstSum: 15.6, topFgmSum: 21.5,
+  top3pmSum: 9.2, topStlSum: 4.5, topTovSum: 9.8, topBlkSum: 3.2
+};
+
+test('impossible lineup inputs are refused with the field name, never NaN out', () => {
+  for (const [field, value, label] of [
+    ['topPtsSum', -3, 'negative'], ['topPtsSum', NaN, 'not a number'],
+    ['topPtsSum', 5000, 'absurd'], ['topRebSum', '30', 'text'],
+    ['topBlkSum', 99, 'out of range']
+  ]) {
+    assert.throws(
+      () => BasketballPredictor.calculateFromLineupLeaders({
+        league: 'nba', home: { ...goodSide, [field]: value }, away: goodSide
+      }),
+      new RegExp(`Home ${field}`),
+      `${label} ${field} is refused`
+    );
+  }
+  assert.throws(
+    () => BasketballPredictor.calculateFromLineupLeaders({ league: 'nba', home: goodSide, away: { ...goodSide, topTovSum: -1 } }),
+    /Away topTovSum/,
+    'the away side is checked too'
+  );
+  assert.throws(
+    () => BasketballPredictor.calculateFromLineupLeaders({ league: 'nba', home: null, away: goodSide }),
+    /Home stats are missing/
+  );
+});
+
+test('the defensive baseline is the league\'s own, not a league-agnostic constant', () => {
+  const nba = BasketballPredictor.EXPANSION_FACTORS.nba;
+  const el = BasketballPredictor.EXPANSION_FACTORS.euroleague;
+  assert.notEqual(nba.defReb, el.defReb, 'EuroLeague teams do not collect NBA rebound totals');
+  // An average NBA defence still reads exactly 1.0: the baseline reproduces the old constant.
+  const avgNba = (nba.defStl * 1.5) + (nba.defBlk * 1.2) + (nba.defReb * 0.4);
+  assert.ok(Math.abs(avgNba - 20.0) < 1e-9, `NBA baseline is ${avgNba}`);
+  const res = BasketballPredictor.calculateFromLineupLeaders({ league: 'euroleague', home: { ...goodSide }, away: { ...goodSide } });
+  assert.ok(Number.isFinite(res.homeWinProb), 'euroleague constants produce finite probabilities');
+  assert.ok(res.homeWinProb > res.awayWinProb, 'identical sides: only the home advantage separates them');
+  // +3.2 points over a 10-point margin sd is about a 62% home win — the exact normal value.
+  assert.ok(Math.abs(res.homeWinProb - 0.626) < 0.01, `home edge matches the normal CDF (${res.homeWinProb.toFixed(3)})`);
+});

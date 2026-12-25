@@ -13,7 +13,7 @@
   head.textContent=a.headline;head.appendChild(pill(a.confidence,ai.CONFIDENCE_LABEL[a.confidence]||a.confidence));head.appendChild(pill(a.data_quality,ai.QUALITY_LABEL[a.data_quality]||a.data_quality));
   $('aiSummary').textContent=a.opinion;$('aiModelView').textContent=a.model_view;rows.replaceChildren();
   c.outcomes.forEach(o=>{const tr=document.createElement('tr'),priced=o.market_pct!==null;
-   [o.outcome,pct(o.ai_pct),pct(o.model_pct),signed(o.difference_pp),priced?pct(o.market_pct):'—',priced?signed(o.ai_edge_pp):'—',priced?(o.ai_flag?'Possible value':'No flag'):'No odds'].forEach((v,k)=>{const td=document.createElement('td');td.textContent=v;if(k===1)td.style.fontWeight='700';if(k===3&&Math.abs(o.difference_pp)>=5)td.className='gap-big';if(k===6&&o.ai_flag)td.className='flag';tr.appendChild(td)});rows.appendChild(tr)});
+   [o.outcome,pct(o.ai_pct),pct(o.model_pct),signed(o.difference_pp),priced?pct(o.market_pct):'—',priced?signed(o.ai_edge_pp):'—',priced?(o.ai_flag?'Model ≥5 pts above market':'No flag'):'No odds'].forEach((v,k)=>{const td=document.createElement('td');td.textContent=v;if(k===1)td.style.fontWeight='700';if(k===3&&Math.abs(o.difference_pp)>=5)td.className='gap-big';tr.appendChild(td)});rows.appendChild(tr)});
   const g=c.expected_goals;$('aiGoals').textContent=`Expected goals — AI: home ${g.ai.home.toFixed(2)} · away ${g.ai.away.toFixed(2)}. Model: home ${g.model.home.toFixed(2)} · away ${g.model.away.toFixed(2)}.`;
   $('aiAgreement').textContent=ai.agreement(c);$('aiValue').textContent=ai.valueSummary(c);
   fill($('aiPoints'),a.reasoning);fill($('aiRisks'),a.risks);fill($('aiChecks'),a.checks);
