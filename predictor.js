@@ -485,6 +485,42 @@ function fairPrice(p) {
   return Number.isFinite(prob) && prob > 0 ? 1 / prob : Infinity;
 }
 
+// Broad input sanity limits, not a live-odds validator. They catch obvious typos such as a
+// 1.01 correct score or a 1.01 extreme 1X2 favourite without pretending to know the true
+// market price. The upper cap is deliberately wide so valid long prices are not rejected.
+const PRICE_LIMITS = {
+  '1x2': { min: 1.05, max: 1000 },
+  doubleChance: { min: 1.01, max: 1000 },
+  goals: { min: 1.01, max: 1000 },
+  btts: { min: 1.01, max: 1000 },
+  correctScore: { min: 2, max: 1000 }
+};
+
+// Research guardrails for the price panel. They do not change the model or the arithmetic;
+// they stop a conditional positive edge from being read as a low-risk pick.
+function riskFlags({probability, market, odds, eligible}) {
+  const notes = [];
+  if (eligible === false) notes.push('small sample');
+  if (probability < 0.5) notes.push('less likely than not');
+  if (typeof market === 'number' && probability - market >= 0.15) notes.push('estimate far above market');
+  if (typeof odds === 'number' && odds >= 4) notes.push('long price');
+  return notes;
+}
+
+// Returns null when the price is usable, or a short error message for the page to show.
+function validatePrice(market, price) {
+  const limits = PRICE_LIMITS[market];
+  if (!limits) return 'Unknown market type.';
+  const raw = String(price === null || price === undefined ? '' : price).trim();
+  if (raw === '') return 'Type a decimal price.';
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return 'Enter a numeric decimal price.';
+  if (value < limits.min || value > limits.max) {
+    return `Enter a decimal price from ${limits.min} to ${limits.max}.`;
+  }
+  return null;
+}
+
 // Judge one price against one modelled probability. Returns null when there is nothing to judge.
 function gate(p, price) {
   const prob = Number(p), offered = Number(price);
@@ -497,7 +533,7 @@ function gate(p, price) {
 const api = {
   HOME_BOOST, AWAY_DROP, SHRINK_K, DEF_RANGE, DUEL_WEIGHT, DC_RHO, XG_W, XGOT_W, XA_W,
   FIELDS, LIMIT_MESSAGE,
-  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate, parseStats, parseStatsForTeams,
+  validate, sanity, compute, scoreMatrix, scorelines, topScorelines, fairPrice, gate, validatePrice, PRICE_LIMITS, riskFlags, parseStats, parseStatsForTeams,
   normaliseName, teamsMatch, parseResults, pairResults, drawNote,
   poisson, shrink, defensiveIndex, attackIndex, lambda, venueBaseline
 };

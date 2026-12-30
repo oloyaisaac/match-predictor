@@ -31,5 +31,16 @@ function compare(probabilities,odds,eligible){
   const total=odds.reduce((s,o)=>s+1/o,0);
   return odds.map((o,i)=>{const market=(1/o)/total,edge=probabilities[i]-market,ev=probabilities[i]*o-1;return {market,edge,ev,flag:eligible&&edge>=.05&&ev>=.05};});
 }
-const api={calculate,compare};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Strategy=api;
+// Research guardrails, not betting advice. A positive edge can still be a high-variance or
+// strongly model-disagreeing outcome, so these notes travel with the flag instead of being
+// hidden behind a single green "value" label.
+function riskFlags({probability,market,odds,eligible}){
+  const notes=[];
+  if(eligible===false)notes.push('small sample');
+  if(probability<.5)notes.push('less likely than not');
+  if(typeof market==='number'&&probability-market>=.15)notes.push('estimate far above market');
+  if(typeof odds==='number'&&odds>=4)notes.push('long price');
+  return notes;
+}
+const api={calculate,compare,riskFlags};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.Strategy=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

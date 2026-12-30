@@ -82,7 +82,7 @@ const SYSTEM_INSTRUCTION = [
   '3. Give your own probability in percent for every outcome, and your own expected goals for each team. Home win, draw and away win must total 100. Over and under must total 100. Both-teams-to-score yes and no must total 100. Keep the three markets consistent with each other and with your expected goals.',
   '4. Your numbers are your own. Do not copy the model\'s figures by default, and do not move away from them just to look different. Where you agree with the model your numbers may be close to it; where your judgement differs, your numbers must show it.',
   '5. In model_view, say plainly where you agree with the model, where you disagree and why. If the model flags an outcome as possible value, say whether you find that believable given the sample sizes and the market.',
-  '6. Give one main prediction: the single outcome, from any of the three markets, that you stand behind most. It must be the most likely outcome in its own market according to your own probabilities, so never pick the less likely side. Choose the one you judge most dependable given the data, not simply the biggest number. It is a prediction, not a recommendation to bet.',
+  '6. Give one main prediction: the single outcome, from any of the three markets, that you stand behind most. It must be the most likely outcome in its own market according to your own probabilities, so never pick the less likely side. Choose the one you judge most dependable given the data, not simply the biggest number or the biggest model edge. A positive edge on a long price, a less-likely-than-not outcome, or an outcome where your probability is far above the market is a research lead, not a safe pick; say so plainly. It is a prediction, not a recommendation to bet.',
   '6b. Take a position. The headline must say which result you think is most likely and how strongly. Do not hedge everything. If the data is too thin to support a view, say so plainly and set confidence to low.',
   '7. Bookmaker odds, when present, are evidence: they reflect information these statistics lack, but they include a margin. You may disagree with them. If your probabilities differ clearly from the market probabilities, explain why in your reasoning.',
   '8. Do not invent statistics. Quote figures as given.',
@@ -217,10 +217,15 @@ function compareViews(analysis, model) {
   const pickIndex = KEYS.indexOf(analysis.main_prediction.outcome), picked = outcomes[pickIndex];
   const market = GROUPS.findIndex(group => group.includes(picked.outcome)), rivals = outcomes.filter(o => GROUPS[market].includes(o.outcome));
   const modelTop = rivals.reduce((best, o) => (o.model_pct > best.model_pct ? o : best));
+  const groupStart = [0, 3, 5][market];
+  const pickedRisk = picked.market_pct !== null
+    ? Strategy.riskFlags({probability: picked.ai_pct / 100, market: picked.market_pct / 100, odds: model.odds[market][pickIndex - groupStart], eligible: model.eligible})
+    : [];
   return {
     main_prediction: {
       outcome: picked.outcome, ai_pct: picked.ai_pct, model_pct: picked.model_pct, market_pct: picked.market_pct,
-      model_agrees: picked.model_pct >= modelTop.model_pct, model_top: modelTop.outcome, ai_flag: picked.ai_flag
+      model_agrees: picked.model_pct >= modelTop.model_pct, model_top: modelTop.outcome, ai_flag: picked.ai_flag,
+      risk_flags: pickedRisk
     },
     outcomes,
     most_likely_result: { ai: top('ai_pct'), model: top('model_pct') },

@@ -6,10 +6,13 @@
  function refresh(){run.disabled=busy||!ready||!detail;checkBtn.disabled=busy||!ready;}
  function fill(list,items){list.replaceChildren();items.forEach(t=>{const li=document.createElement('li');li.textContent=t;list.appendChild(li)});}
  function pill(kind,label){const s=document.createElement('span');s.className='pill '+kind;s.textContent=label;return s;}
- function clearOutput(){out.hidden=true;['aiPick','aiPickReason','aiPickCompare','aiHeadline','aiSummary','aiModelView','aiGoals','aiAgreement','aiValue','aiMeta'].forEach(id=>{$(id).textContent=''});['aiRows','aiPoints','aiRisks','aiChecks'].forEach(id=>$(id).replaceChildren());}
+ function clearOutput(){out.hidden=true;['aiPick','aiPickReason','aiPickCompare','aiPickRisk','aiHeadline','aiSummary','aiModelView','aiGoals','aiAgreement','aiValue','aiMeta'].forEach(id=>{$(id).textContent=''});['aiRows','aiPoints','aiRisks','aiChecks'].forEach(id=>$(id).replaceChildren());}
  function render(result){
   const a=result.analysis,c=result.comparison,head=$('aiHeadline'),rows=$('aiRows');
   $('aiPick').textContent=a.main_prediction.label;$('aiPickReason').textContent=a.main_prediction.reason;$('aiPickCompare').textContent=ai.predictionSummary(c);
+  const risk=c.main_prediction.risk_flags&&c.main_prediction.risk_flags.length?c.main_prediction.risk_flags:[];
+  $('aiPickRisk').textContent=risk.length?'Research flags: '+risk.join(', ')+'. This is a research lead, not a low-risk pick. Verify team news, form and the current price before considering it.':'';
+  $('aiPickBox').style.borderColor=risk.length?'#d29922':'#2ea043';
   head.textContent=a.headline;head.appendChild(pill(a.confidence,ai.CONFIDENCE_LABEL[a.confidence]||a.confidence));head.appendChild(pill(a.data_quality,ai.QUALITY_LABEL[a.data_quality]||a.data_quality));
   $('aiSummary').textContent=a.opinion;$('aiModelView').textContent=a.model_view;rows.replaceChildren();
   c.outcomes.forEach(o=>{const tr=document.createElement('tr'),priced=o.market_pct!==null;

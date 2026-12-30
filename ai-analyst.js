@@ -56,6 +56,7 @@ function predictionSummary(c){
   const m=c.main_prediction,parts=[`The AI gives this ${m.ai_pct.toFixed(1)}%.`];
   parts.push(m.model_agrees?`The model agrees: it gives ${m.model_pct.toFixed(1)}%, also its most likely outcome in this market.`:`The model disagrees: it gives ${m.model_pct.toFixed(1)}% and makes ${m.model_top} more likely.`);
   if(m.market_pct!==null)parts.push(`The bookmaker’s odds imply ${m.market_pct.toFixed(1)}%.`);
+  if(m.risk_flags&&m.risk_flags.length)parts.push(`Research flags: ${m.risk_flags.join(', ')}. This is not a low-risk pick.`);
   return parts.join(' ');
 }
 // Plain sentences comparing the AI's own numbers with the strategy model. Pure arithmetic on the server's comparison.
