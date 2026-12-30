@@ -79,6 +79,18 @@ test('refuses other methods, other sites, bad input and a missing key before cal
   assert.equal(calls.length,0);
 });
 
+test('main predictor AI case uses xG inputs and a probability-only comparison',()=>{
+  const body={mode:'main',homeTeam:'Mantova',awayTeam:'Palermo',league:{xg:1.35,xgot:1.30,xa:1.10,gp:1.00,dw:50,n:6},home:{xg:1.48,xgot:1.46,xa:1.03,gp:0.85,dw:51},away:{xg:2.16,xgot:2.16,xa:1.53,gp:2.17,dw:45.2},venueSplit:false};
+  const {facts,model}=handler.buildCase(body);
+  assert.equal(facts.raw_data.model,'main xG predictor');assert.deepEqual(facts.statistical_model_analysis.expected_goals,{home:1.51,away:1.53});
+  assert.equal(facts.raw_data.home_team.xg,1.48);assert.equal(facts.raw_data.league_average.matches_sampled,6);
+  const analysis=handler.cleanAnalysis({...answer,main_prediction:{outcome:'away_win',reason:'x'},probabilities:{home_win:35,draw:25,away_win:40,over_2_5:60,under_2_5:40,btts_yes:62,btts_no:38}});
+  const c=handler.compareViews(analysis,model);
+  assert.equal(c.main_prediction.market_pct,null);assert.equal(c.main_prediction.ai_pct,40);assert.equal(c.main_prediction.model_pct,37.9);
+  assert.deepEqual(c.main_prediction.risk_flags,['less likely than not']);
+  assert.throws(()=>handler.buildCase({mode:'main',league:{},home:{},away:{}}),/xg/);
+});
+
 test('returns the AI opinion with a calculated comparison against the model',async()=>{
   mockFetch(()=>reply(200,interaction(answer)));
   const r=response();await handler(post(JSON.stringify({...input,odds:[[2.1,3.4,3.5],null,null]})),r);
