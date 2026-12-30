@@ -215,10 +215,18 @@ market-implied probability. These flags do not change the arithmetic; they stop 
 test from being read as a low-risk pick. The strategy page and AI opinion use the same
 guardrails.
 
-The main predictor also has a **floating AI button** (bottom-right). Clicking it asks the AI
-for its own view using the xG inputs currently on the page. The AI returns its own main
-prediction, probabilities, reasons and checks; the page compares those numbers with the model
-and keeps the research flags visible. It is a second opinion, not a betting recommendation.
+The main predictor also has a **floating AI button**, fixed to the right under the research
+menu so it stays in place however far the page is scrolled. Clicking it asks the AI for its own
+view using the xG inputs currently on the page **and the prices typed into the price gate**. The
+AI returns its own main prediction, probabilities, reasons and checks; the page compares those
+numbers with the model and with the typed prices, and keeps the research flags visible. It is a
+second opinion, not a betting recommendation.
+
+Because the gate lets a visitor price one outcome and leave the rest of a market blank, the
+comparison uses `1 / price` as the market probability rather than de-vigging a complete book —
+the same convention as the page's own "needs" column. Prices for markets the AI does not report
+on (double chance, correct score) still travel to the AI as context, labelled, so it knows they
+were typed but does not invent a probability for them.
 
 Every verdict is deliberately conditional, because the model's percentages are estimates and
 the model's own record against real prices is negative: a **reality check sits inside the
@@ -579,7 +587,8 @@ its full −50–50 range, the price gate draws six scores plus both sides of te
 markets with `needs = 1 / p` on every row and never claims a bet is good (the reality
 check and the conditional verdict strings are pinned), the supplied-price comparison
 updates, rejects invalid inputs, and keeps research flags on risky passes, the floating AI
-button is present and wired to the main-input AI endpoint, typed gate prices do not carry into a different
+button is present, carries the class that makes it float, and is wired to the main-input AI
+endpoint, the prices typed into the price gate are sent to the AI and compared per outcome, typed gate prices do not carry into a different
 match, the "as it stood" history excludes matches settled after the
 prediction was saved, a pasted Sofascore line is parsed into the five
 numbers (including `xG` vs `xGOT`, decimal commas, a negative goals prevented, and a

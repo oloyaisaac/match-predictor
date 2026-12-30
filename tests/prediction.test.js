@@ -39,10 +39,15 @@ function app() {
 
 test('main page has a floating AI button wired to the main-input AI endpoint', () => {
   const html = fs.readFileSync('index.html', 'utf8');
-  assert.match(html, /id="aiFloat"/);
+  assert.match(html, /id="aiFloat" class="ai-float"/, 'the button needs the class, or the fixed-position CSS never applies');
   assert.match(html, /id="aiFloatOverlay"/);
   assert.match(html, /mode: 'main'/);
   assert.match(html, /Ask the AI for its opinion/);
+  // The float sits on the right under the research menu and is fixed, like that menu.
+  assert.match(html, /\.ai-float\{position:fixed;right:\d+px;top:\d+px;/);
+  assert.match(html, /\.experiment-menu\{position:fixed;right:\d+px;top:\d+px;/);
+  // The AI is told the prices typed into the price gate.
+  assert.match(html, /prices: aiTypedPrices\(\)/);
 });
 
 test('default prediction is finite and probabilities sum to 100%', () => {

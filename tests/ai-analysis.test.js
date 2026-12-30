@@ -91,6 +91,22 @@ test('main predictor AI case uses xG inputs and a probability-only comparison',(
   assert.throws(()=>handler.buildCase({mode:'main',league:{},home:{},away:{}}),/xg/);
 });
 
+test('main predictor AI case shows the prices the visitor typed',()=>{
+  const body={mode:'main',homeTeam:'Mantova',awayTeam:'Palermo',league:{xg:1.35,xgot:1.30,xa:1.10,gp:1.00,dw:50,n:6},home:{xg:1.48,xgot:1.46,xa:1.03,gp:0.85,dw:51},away:{xg:2.16,xgot:2.16,xa:1.53,gp:2.17,dw:45.2},venueSplit:false,
+    prices:[{outcome:'away_win',label:'Palermo win',market:'1x2',price:2.4},{outcome:'over_2_5',label:'Over 2.5 goals',market:'goals',price:1.9},{outcome:null,label:'1X (home or draw)',market:'doubleChance',price:1.3}]};
+  const {facts,model}=handler.buildCase(body);
+  assert.deepEqual(facts.raw_data.bookmaker_odds.outcomes,[{outcome:'away_win',decimal_odds:2.4,market_probability_pct:41.7},{outcome:'over_2_5',decimal_odds:1.9,market_probability_pct:52.6}]);
+  assert.deepEqual(facts.raw_data.bookmaker_odds.other_prices_typed,[{label:'1X (home or draw)',market:'doubleChance',price:1.3}]);
+  const away=facts.statistical_model_analysis.outcomes[2];
+  assert.equal(away.market_probability_pct,41.7);assert.equal(away.model_edge_points,Math.round((away.model_probability_pct-41.7)*10)/10);
+  assert.equal(facts.statistical_model_analysis.outcomes[1].market_probability_pct,undefined,'an unpriced outcome stays unpriced');
+  const analysis=handler.cleanAnalysis({...answer,main_prediction:{outcome:'away_win',reason:'x'},probabilities:{home_win:35,draw:25,away_win:40,over_2_5:60,under_2_5:40,btts_yes:62,btts_no:38}});
+  const c=handler.compareViews(analysis,model);
+  assert.equal(c.main_prediction.market_pct,41.7);assert.equal(c.outcomes[1].market_pct,null,'the draw has no typed price');
+  assert.throws(()=>handler.buildCase({...body,prices:[{outcome:'away_win',price:0.5}]}),/decimal price/);
+  assert.throws(()=>handler.buildCase({...body,prices:[{outcome:'away_win',price:2.4},{outcome:'away_win',price:2.5}]}),/only one price/);
+});
+
 test('returns the AI opinion with a calculated comparison against the model',async()=>{
   mockFetch(()=>reply(200,interaction(answer)));
   const r=response();await handler(post(JSON.stringify({...input,odds:[[2.1,3.4,3.5],null,null]})),r);
