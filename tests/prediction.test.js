@@ -37,6 +37,14 @@ function app() {
   };
 }
 
+test('main page has a floating AI button wired to the main-input AI endpoint', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  assert.match(html, /id="aiFloat"/);
+  assert.match(html, /id="aiFloatOverlay"/);
+  assert.match(html, /mode: 'main'/);
+  assert.match(html, /Ask the AI for its opinion/);
+});
+
 test('default prediction is finite and probabilities sum to 100%', () => {
   const { elements: e } = app();
   assert.ok(Number(e.lam_h.textContent) > 0);

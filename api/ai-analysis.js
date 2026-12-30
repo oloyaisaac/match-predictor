@@ -7,6 +7,7 @@
 // model, which is recomputed here with strategy.js. The API key stays on the server in the
 // GEMINI_API_KEY environment variable.
 const Strategy = require('../strategy.js');
+const Predictor = require('../predictor.js');
 const { sharedLimit } = require('../lib/rate-limit.js');
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
@@ -73,7 +74,7 @@ const SCHEMA = {
 
 const SYSTEM_INSTRUCTION = [
   'You are an independent football analyst inside an experimental, educational match-analysis tool.',
-  'You receive one JSON object containing everything the tool has for an upcoming match. raw_data holds the inputs: league scoring averages, each team\'s venue-specific record and, when supplied, bookmaker odds. statistical_model_analysis holds the full output of the tool\'s own model, which is built from those same inputs: its expected goals, its probability for every outcome and, when odds were supplied, its edge over the market and its value flags.',
+  'You receive one JSON object containing everything the tool has for an upcoming match. raw_data holds the inputs supplied by the tool: team statistics, league baselines and, when present, bookmaker odds. statistical_model_analysis holds the full output of the tool\'s own model, which is built from those same inputs: its expected goals, its probability for every outcome and, when odds were supplied, its edge over the market and its value flags.',
   'Study both, then form your own opinion of the match. The model\'s output is evidence for you to weigh, not an answer to repeat. The reader can already see the model\'s numbers. What they want is your judgement: your own probabilities, and where you think the model is right or wrong.',
   '',
   'Rules:',
@@ -110,8 +111,74 @@ function cleanName(value, fallback) {
 // raw inputs plus the strategy model's full analysis, recomputed here so the browser cannot
 // supply made-up results), and `model`, the same result in the form used to compare the
 // AI's answer against it afterwards.
+// Main predictor inputs: xG-based team stats, league baselines and venue mode. No odds are
+// collected on that page, so the AI comparison is probability-only.
+function buildMainCase(body) {
+  const v = (group, key) => body[group]?.[key];
+  const values = {
+    lg_xg: v('league', 'xg'), lg_xgot: v('league', 'xgot'), lg_xa: v('league', 'xa'),
+    lg_gp: v('league', 'gp'), lg_dw: v('league', 'dw'), lg_n: v('league', 'n'),
+    h_xg: v('home', 'xg'), h_xgot: v('home', 'xgot'), h_xa: v('home', 'xa'),
+    h_gp: v('home', 'gp'), h_dw: v('home', 'dw'),
+    a_xg: v('away', 'xg'), a_xgot: v('away', 'xgot'), a_xa: v('away', 'xa'),
+    a_gp: v('away', 'gp'), a_dw: v('away', 'dw'),
+    venueSplit: body.venueSplit === true
+  };
+  const error = Predictor.validate(values);
+  if (error) throw new HttpError(400, error);
+  const result = Predictor.compute(values);
+  if (result.error) throw new HttpError(400, result.error);
+  const p = result.probabilities;
+  const probabilities = [
+    [p.home, p.draw, p.away],
+    [p.over25, p.under25],
+    [p.btts, 1 - p.btts]
+  ];
+  const raw = {
+    model: 'main xG predictor',
+    league_average: {
+      xg: round(values.lg_xg, 2), xgot: round(values.lg_xgot, 2), xa: round(values.lg_xa, 2),
+      goals_prevented: round(values.lg_gp, 2), duels_won: round(values.lg_dw, 2),
+      matches_sampled: values.lg_n
+    },
+    home_team: {
+      xg: round(values.h_xg, 2), xgot: round(values.h_xgot, 2), xa: round(values.h_xa, 2),
+      goals_prevented: round(values.h_gp, 2), duels_won: round(values.h_dw, 2)
+    },
+    away_team: {
+      xg: round(values.a_xg, 2), xgot: round(values.a_xgot, 2), xa: round(values.a_xa, 2),
+      goals_prevented: round(values.a_gp, 2), duels_won: round(values.a_dw, 2)
+    },
+    venue_split: values.venueSplit
+  };
+  const modelOutcomes = [];
+  GROUPS.forEach((group, i) => group.forEach((name, j) => {
+    modelOutcomes.push({ outcome: name, model_probability_pct: round(probabilities[i][j] * 100, 1) });
+  }));
+  const facts = {
+    match: { home_team: cleanName(body.homeTeam, 'Home team'), away_team: cleanName(body.awayTeam, 'Away team') },
+    raw_data: raw,
+    statistical_model_analysis: {
+      method: 'Opponent-adjusted, shrinkage-corrected xG model. Raw per-match stats are shrunk toward league baselines, blended into attacking rates, divided by opponent defensive indices, and turned into scoreline probabilities.',
+      expected_goals: { home: round(result.lambdaHome, 2), away: round(result.lambdaAway, 2) },
+      outcomes: modelOutcomes,
+      value_filter: 'No odds supplied, so there is no market comparison and no value flags.'
+    }
+  };
+  return {
+    facts,
+    model: {
+      result: { homeGoals: result.lambdaHome, awayGoals: result.lambdaAway, probabilities },
+      odds: null,
+      comparison: [null, null, null],
+      eligible: values.lg_n >= 5
+    }
+  };
+}
+
 function buildCase(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send the strategy inputs as a JSON object.');
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send the inputs as a JSON object.');
+  if (body.mode === 'main') return buildMainCase(body);
   const side = s => ({ n: s?.n, scored: s?.scored, conceded: s?.conceded });
   const input = { leagueHome: body.leagueHome, leagueAway: body.leagueAway, home: side(body.home), away: side(body.away) };
   try {
@@ -220,7 +287,7 @@ function compareViews(analysis, model) {
   const groupStart = [0, 3, 5][market];
   const pickedRisk = picked.market_pct !== null
     ? Strategy.riskFlags({probability: picked.ai_pct / 100, market: picked.market_pct / 100, odds: model.odds[market][pickIndex - groupStart], eligible: model.eligible})
-    : [];
+    : (model.odds === null ? Strategy.riskFlags({probability: picked.ai_pct / 100, eligible: model.eligible}) : []);
   return {
     main_prediction: {
       outcome: picked.outcome, ai_pct: picked.ai_pct, model_pct: picked.model_pct, market_pct: picked.market_pct,

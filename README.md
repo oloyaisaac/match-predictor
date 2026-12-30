@@ -215,6 +215,11 @@ market-implied probability. These flags do not change the arithmetic; they stop 
 test from being read as a low-risk pick. The strategy page and AI opinion use the same
 guardrails.
 
+The main predictor also has a **floating AI button** (bottom-right). Clicking it asks the AI
+for its own view using the xG inputs currently on the page. The AI returns its own main
+prediction, probabilities, reasons and checks; the page compares those numbers with the model
+and keeps the research flags visible. It is a second opinion, not a betting recommendation.
+
 Every verdict is deliberately conditional, because the model's percentages are estimates and
 the model's own record against real prices is negative: a **reality check sits inside the
 panel** — over 101,518 backtested matches against real closing prices, this model's picks
@@ -565,7 +570,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-157 tests across twenty-one files. The page-level ones load `index.html` and check what
+159 tests across twenty-one files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
@@ -573,7 +578,8 @@ both directions and equals 1.00 at league-average inputs, goals prevented accept
 its full −50–50 range, the price gate draws six scores plus both sides of ten grouped
 markets with `needs = 1 / p` on every row and never claims a bet is good (the reality
 check and the conditional verdict strings are pinned), the supplied-price comparison
-updates, rejects invalid inputs, and keeps research flags on risky passes, typed gate prices do not carry into a different
+updates, rejects invalid inputs, and keeps research flags on risky passes, the floating AI
+button is present and wired to the main-input AI endpoint, typed gate prices do not carry into a different
 match, the "as it stood" history excludes matches settled after the
 prediction was saved, a pasted Sofascore line is parsed into the five
 numbers (including `xG` vs `xGOT`, decimal commas, a negative goals prevented, and a
