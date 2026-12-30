@@ -178,8 +178,10 @@
   table.report td.name, table.report th.name{text-align:left;}
   table.report tr.explained td{color:var(--muted);}
 
-  .ai-float{position:fixed;right:22px;bottom:22px;width:60px;height:60px;border-radius:50%;border:0;background:#25d366;color:#fff;font-size:28px;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:1000;display:flex;align-items:center;justify-content:center;}
+  /* Floats on the right, directly under the research menu, and never scrolls away. */
+  .ai-float{position:fixed;right:12px;top:64px;width:56px;height:56px;border-radius:50%;border:0;background:#25d366;color:#fff;font-size:26px;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:1000;display:flex;align-items:center;justify-content:center;}
   .ai-float:hover{background:#1ebe5d;}
+  .ai-float:focus-visible{outline:2px solid #fff;outline-offset:2px;}
   .ai-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:1001;display:flex;align-items:center;justify-content:center;padding:16px;}
   .ai-modal{width:min(560px,100%);max-height:88vh;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.6);}
   .ai-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;}
@@ -507,7 +509,7 @@
   <p class="footer-note">Educational tool. Probabilities are estimates, not guarantees — bet responsibly or not at all.</p>
 </div>
 
-<button id="aiFloat" type="button" aria-label="Ask the AI for its opinion" title="Ask the AI">🤖</button>
+<button id="aiFloat" class="ai-float" type="button" aria-label="Ask the AI for its opinion" title="Ask the AI about this match">🤖</button>
 <div id="aiFloatOverlay" class="ai-modal-overlay" hidden>
   <div class="ai-modal" role="dialog" aria-modal="true" aria-labelledby="aiFloatTitle">
     <div class="ai-modal-head">
@@ -520,6 +522,7 @@
       <h3 id="aiFloatPick"></h3>
       <p id="aiFloatReason"></p>
       <p id="aiFloatCompare" class="hint"></p>
+      <div id="aiFloatPrices" class="hint" hidden></div>
       <p id="aiFloatRisk" class="ai-risk"></p>
       <p id="aiFloatHeadline"></p>
       <p id="aiFloatSummary"></p>
@@ -1687,8 +1690,27 @@ function aiMainPayload(){
     league: { xg: v.lg_xg, xgot: v.lg_xgot, xa: v.lg_xa, gp: v.lg_gp, dw: v.lg_dw, n: v.lg_n },
     home: { xg: v.h_xg, xgot: v.h_xgot, xa: v.h_xa, gp: v.h_gp, dw: v.h_dw },
     away: { xg: v.a_xg, xgot: v.a_xgot, xa: v.a_xa, gp: v.a_gp, dw: v.a_dw },
-    venueSplit: v.venueSplit
+    venueSplit: v.venueSplit,
+    prices: aiTypedPrices()
   };
+}
+// The prices typed into the price gate, sent so the AI can see them. Only outcomes the AI
+// reports on are mapped; anything else (double chance, a correct score) travels as context
+// with its label so the AI knows a price was typed for it, without inventing a probability.
+const AI_OUTCOME_BY_GATE_KEY = {
+  res_home: 'home_win', res_draw: 'draw', res_away: 'away_win',
+  ou_over: 'over_2_5', ou_under: 'under_2_5',
+  btts_yes: 'btts_yes', btts_no: 'btts_no'
+};
+function aiTypedPrices(){
+  return gateRows
+    .filter(row => typeof gatePrices[row.key] === 'number')
+    .map(row => ({
+      outcome: AI_OUTCOME_BY_GATE_KEY[row.key] || null,
+      label: row.label,
+      market: row.market,
+      price: gatePrices[row.key]
+    }));
 }
 function aiFloatList(id, items){
   const list = document.getElementById(id);
@@ -1703,8 +1725,23 @@ function renderAiFloat(body){
   const a = body.analysis, c = body.comparison, m = c.main_prediction;
   document.getElementById('aiFloatPick').textContent = a.main_prediction.label;
   document.getElementById('aiFloatReason').textContent = a.main_prediction.reason;
-  const market = m.market_pct === null ? 'no market odds on this page' : `market implies ${m.market_pct.toFixed(1)}%`;
+  const market = m.market_pct === null ? 'no price typed for this outcome' : `the typed price implies ${m.market_pct.toFixed(1)}%`;
   document.getElementById('aiFloatCompare').textContent = `AI ${m.ai_pct.toFixed(1)}% · model ${m.model_pct.toFixed(1)}% · ${market}.`;
+  const typedByOutcome = new Map(aiTypedPrices().filter(p => p.outcome).map(p => [p.outcome, p]));
+  const priced = (body.comparison && body.comparison.outcomes || [])
+    .filter(o => o.market_pct !== null && typedByOutcome.has(o.outcome));
+  const pricesBox = document.getElementById('aiFloatPrices');
+  if(priced.length){
+    pricesBox.hidden = false;
+    pricesBox.textContent = 'Prices the AI was shown: '
+      + priced.map(o => {
+        const typed = typedByOutcome.get(o.outcome);
+        return `${typed.label} @ ${typed.price.toFixed(2)} (implies ${o.market_pct.toFixed(1)}%)`;
+      }).join(' · ') + '.';
+  } else {
+    pricesBox.hidden = true;
+    pricesBox.textContent = '';
+  }
   const risk = m.risk_flags && m.risk_flags.length ? m.risk_flags : [];
   document.getElementById('aiFloatRisk').textContent = risk.length
     ? `Research flags: ${risk.join(', ')}. This is a research lead, not a low-risk pick.`

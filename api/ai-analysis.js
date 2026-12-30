@@ -22,6 +22,13 @@ const MODEL_ID = /^[a-z0-9][a-z0-9.-]{2,63}$/;
 
 const GROUPS = [['Home win', 'Draw', 'Away win'], ['Over 2.5', 'Under 2.5'], ['BTTS yes', 'BTTS no']];
 const OUTCOMES = GROUPS.flat();
+// Which price-gate market each of the AI's outcomes belongs to. The server decides this, so a
+// browser cannot label a long correct-score price as a 1x2 price to slip past the limits.
+const MAIN_PRICE_MARKET = {
+  home_win: '1x2', draw: '1x2', away_win: '1x2',
+  over_2_5: 'goals', under_2_5: 'goals',
+  btts_yes: 'btts', btts_no: 'btts'
+};
 const KEYS = ['home_win', 'draw', 'away_win', 'over_2_5', 'under_2_5', 'btts_yes', 'btts_no'];
 const KEY_GROUPS = [KEYS.slice(0, 3), KEYS.slice(3, 5), KEYS.slice(5, 7)];
 const QUALITY = ['weak', 'fair', 'good'];
@@ -111,8 +118,53 @@ function cleanName(value, fallback) {
 // raw inputs plus the strategy model's full analysis, recomputed here so the browser cannot
 // supply made-up results), and `model`, the same result in the form used to compare the
 // AI's answer against it afterwards.
-// Main predictor inputs: xG-based team stats, league baselines and venue mode. No odds are
-// collected on that page, so the AI comparison is probability-only.
+// Per-outcome price comparison for the main page. Unlike Strategy.compare this does not
+// de-vig: the price gate lets a visitor type a price for one outcome and leave the rest of
+// the market blank, so there is no complete book to take a margin out of. The market
+// probability is therefore 1 / price, which is what the page's own "needs" column uses.
+function pricedCompare(probabilities, odds, eligible) {
+  if (odds.every(v => v === null)) return null;
+  return odds.map((o, i) => {
+    if (o === null) return null;
+    if (typeof o !== 'number' || !Number.isFinite(o) || o <= 1 || o > 1000) throw new Error('Every typed price must be a decimal price greater than 1 and at most 1000.');
+    const market = 1 / o, edge = probabilities[i] - market, ev = probabilities[i] * o - 1;
+    return { market, edge, ev, flag: eligible && edge >= .05 && ev >= .05 };
+  });
+}
+
+// The prices the visitor typed into the main page's price gate, checked against the same
+// limits the page applies. Returns the seven-outcome odds (null where nothing was typed) and
+// the prices that have no AI outcome to map to, which still travel to the AI as context.
+function readMainPrices(raw) {
+  const odds = KEYS.map(() => null), context = [];
+  if (raw === undefined || raw === null) return { odds, context };
+  if (!Array.isArray(raw)) throw new Error('prices must be a list.');
+  if (raw.length > 40) throw new Error('Too many prices supplied.');
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') throw new Error('Each price must be an object.');
+    const price = entry.price;
+    const market = typeof entry.outcome === 'string' ? MAIN_PRICE_MARKET[entry.outcome] : undefined;
+    if (market) {
+      const error = Predictor.validatePrice(market, price);
+      if (error) throw new Error(error);
+      const index = KEYS.indexOf(entry.outcome);
+      if (odds[index] !== null) throw new Error('Each outcome can carry only one price.');
+      odds[index] = Number(price);
+      continue;
+    }
+    // Not one of the seven outcomes the AI reports on: keep it as context only.
+    const label = cleanName(entry.label, 'typed price');
+    const contextMarket = typeof entry.market === 'string' && Predictor.PRICE_LIMITS[entry.market] ? entry.market : null;
+    const error = contextMarket ? Predictor.validatePrice(contextMarket, price) : (typeof price !== 'number' || !Number.isFinite(price) || price <= 1 || price > 1000 ? 'Every typed price must be a decimal price greater than 1 and at most 1000.' : null);
+    if (error) throw new Error(error);
+    if (context.length >= 20) throw new Error('Too many prices supplied.');
+    context.push({ label, market: contextMarket, price: Number(price) });
+  }
+  return { odds, context };
+}
+
+// Main predictor inputs: xG-based team stats, league baselines, venue mode and any prices the
+// visitor typed into the price gate.
 function buildMainCase(body) {
   const v = (group, key) => body[group]?.[key];
   const values = {
@@ -152,9 +204,37 @@ function buildMainCase(body) {
     venue_split: values.venueSplit
   };
   const modelOutcomes = [];
+  const { odds, context } = readMainPrices(body.prices);
+  const eligible = values.lg_n >= 5;
+  const comparison = KEY_GROUPS.map((keys, i) => {
+    const group = keys.map(key => odds[KEYS.indexOf(key)]);
+    return group.every(v => v === null) ? null : pricedCompare(probabilities[i], group, eligible);
+  });
+  const pricedOutcomes = [];
   GROUPS.forEach((group, i) => group.forEach((name, j) => {
-    modelOutcomes.push({ outcome: name, model_probability_pct: round(probabilities[i][j] * 100, 1) });
+    const index = [0, 3, 5][i] + j;
+    const c = comparison[i]?.[j], price = odds[index];
+    const row = { outcome: name, model_probability_pct: round(probabilities[i][j] * 100, 1) };
+    if (c) {
+      pricedOutcomes.push({ outcome: KEYS[index], decimal_odds: price, market_probability_pct: round(c.market * 100, 1) });
+      Object.assign(row, {
+        market_probability_pct: round(c.market * 100, 1),
+        model_edge_points: round(c.edge * 100, 1),
+        model_expected_return_pct: round(c.ev * 100, 1),
+        flagged_as_possible_value: c.flag
+      });
+    }
+    modelOutcomes.push(row);
   }));
+  if (pricedOutcomes.length || context.length) {
+    raw.bookmaker_odds = {
+      note: 'Prices typed by the visitor on the page. market_probability_pct is 1 / price. The visitor may have priced only some outcomes in a market, so no bookmaker margin is removed — these market probabilities are not de-vigged and overstate the true chance slightly.',
+      outcomes: pricedOutcomes
+    };
+    if (context.length) raw.bookmaker_odds.other_prices_typed = context;
+  } else {
+    raw.bookmaker_odds = 'none supplied';
+  }
   const facts = {
     match: { home_team: cleanName(body.homeTeam, 'Home team'), away_team: cleanName(body.awayTeam, 'Away team') },
     raw_data: raw,
@@ -162,16 +242,19 @@ function buildMainCase(body) {
       method: 'Opponent-adjusted, shrinkage-corrected xG model. Raw per-match stats are shrunk toward league baselines, blended into attacking rates, divided by opponent defensive indices, and turned into scoreline probabilities.',
       expected_goals: { home: round(result.lambdaHome, 2), away: round(result.lambdaAway, 2) },
       outcomes: modelOutcomes,
-      value_filter: 'No odds supplied, so there is no market comparison and no value flags.'
+      value_filter: pricedOutcomes.length
+        ? `An outcome is flagged only when the league sample is at least 5 matches, the model is at least 5 points above the typed price's implied probability and the model return is at least 5%. Sample-size requirement met: ${eligible ? 'yes' : 'no'}.`
+        : 'No prices were typed, so there is no market comparison and no value flags.'
     }
   };
   return {
     facts,
     model: {
       result: { homeGoals: result.lambdaHome, awayGoals: result.lambdaAway, probabilities },
-      odds: null,
-      comparison: [null, null, null],
-      eligible: values.lg_n >= 5
+      odds: KEY_GROUPS.map(keys => keys.map(key => odds[KEYS.indexOf(key)])),
+      comparison,
+      compareGroup: pricedCompare,
+      eligible
     }
   };
 }
@@ -267,7 +350,10 @@ function cleanAnalysis(raw) {
 // same value filter to both. Everything here is arithmetic; none of it is written by the AI.
 function compareViews(analysis, model) {
   const aiGroups = KEY_GROUPS.map(group => group.map(key => analysis.probabilities[key]));
-  const aiComparison = aiGroups.map((group, i) => (model.comparison[i] ? Strategy.compare(group, model.odds[i], model.eligible) : null));
+  // The main page's prices are typed per outcome and may cover only part of a market, so it
+  // compares per outcome; the strategy page still de-vigs complete books.
+  const compareGroup = model.compareGroup || Strategy.compare;
+  const aiComparison = aiGroups.map((group, i) => (model.comparison[i] ? compareGroup(group, model.odds[i], model.eligible) : null));
   const pp = value => round(value * 100, 1);
   const outcomes = [];
   GROUPS.forEach((group, i) => group.forEach((name, j) => {
@@ -285,9 +371,13 @@ function compareViews(analysis, model) {
   const market = GROUPS.findIndex(group => group.includes(picked.outcome)), rivals = outcomes.filter(o => GROUPS[market].includes(o.outcome));
   const modelTop = rivals.reduce((best, o) => (o.model_pct > best.model_pct ? o : best));
   const groupStart = [0, 3, 5][market];
-  const pickedRisk = picked.market_pct !== null
-    ? Strategy.riskFlags({probability: picked.ai_pct / 100, market: picked.market_pct / 100, odds: model.odds[market][pickIndex - groupStart], eligible: model.eligible})
-    : (model.odds === null ? Strategy.riskFlags({probability: picked.ai_pct / 100, eligible: model.eligible}) : []);
+  // The probability-only flags always apply; the market ones only when this outcome was priced.
+  const pickedRisk = Strategy.riskFlags({
+    probability: picked.ai_pct / 100,
+    market: picked.market_pct === null ? undefined : picked.market_pct / 100,
+    odds: picked.market_pct === null ? undefined : model.odds[market][pickIndex - groupStart],
+    eligible: model.eligible
+  });
   return {
     main_prediction: {
       outcome: picked.outcome, ai_pct: picked.ai_pct, model_pct: picked.model_pct, market_pct: picked.market_pct,
