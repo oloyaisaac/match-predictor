@@ -164,6 +164,17 @@ test('a price above the fair one passes, a price below it fails, and the edge is
   assert.ok(Math.abs(level.ev) < 1e-12);
 });
 
+test('price input limits are market-specific and catch obvious typos', () => {
+  assert.equal(Predictor.validatePrice('correctScore', '1.01'), 'Enter a decimal price from 2 to 1000.');
+  assert.equal(Predictor.validatePrice('1x2', '1.01'), 'Enter a decimal price from 1.05 to 1000.');
+  assert.equal(Predictor.validatePrice('goals', '1.01'), null);
+  assert.equal(Predictor.validatePrice('btts', '1.80'), null);
+  assert.equal(Predictor.validatePrice('doubleChance', '1.30'), null);
+  assert.match(Predictor.validatePrice('goals', 'abc'), /numeric/);
+  assert.match(Predictor.validatePrice('goals', ''), /Type/);
+  assert.match(Predictor.validatePrice('goals', '1001'), /1000/);
+});
+
 test('a pasted Sofascore line gives back the five numbers, and only the ones present', () => {
   const all = Predictor.parseStats('xG 1.48 · xGOT 1.46 · xA 1.03 · Goals prevented 0.85 · Duels won 51.0');
   assert.deepEqual(all, { xg: 1.48, xgot: 1.46, xa: 1.03, gp: 0.85, dw: 51 });

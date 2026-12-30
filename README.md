@@ -190,24 +190,37 @@ far below what it claims is not an opportunity.
 
 ## ✅ What to do with this match (the price gate)
 
-Directly under the six scorelines sits the panel that turns them into a decision. Every row —
-the six correct scores first, then the four grouped markets (the model's favourite result, its
-favourite double chance, the goals line and BTTS) — is shown with three numbers: the model's
-percentage, **Needs**, and a box for the price the shop is offering.
+Directly under the six scorelines sits the panel that turns them into a conditional price
+check. Every row — the six correct scores first, then both sides of ten grouped markets
+(1X2, double chance, Over/Under 2.5 and BTTS) — is shown with three numbers: the model's
+percentage, **Needs**, and a box for the price you can actually get.
 
 **Needs is 100 ÷ the percentage**, and it is the only arithmetic that decides whether a price
-clears the model's line. An 11.2% scoreline needs **8.93 or better**; at 6.00 the same bet
-loses roughly a third of the stake on every ticket, *if the model's 11.2% is right*. Type the
-price you can get and the row turns green (`✓ clears fair line · +12% if right`) or red
-(`✗ under fair line · −33% if right`), and the banner at the top of the panel names the
-strongest price the model likes — or says, in as many words, *no bet at these prices*.
+passes the model's conditional price test. An 11.2% scoreline needs **8.93 or better**; at 6.00
+the same bet loses roughly a third of the stake on every ticket, *if the model's 11.2% is
+right*. Type the price you can get and the row turns green (`✓ passes the model’s price test ·
++12% if right`) or red (`✗ does not pass · −33% if right`). The **Supplied-price comparison**
+below the tables ranks only the valid prices you entered by model return; it does not fetch or
+discover live odds. The banner names the strongest supplied price that passes the model's test,
+or says that no supplied price passes.
+
+Price boxes use broad market-specific input limits to catch obvious typos: 1X2 prices must be
+1.05–1000, correct scores 2–1000, and double chance, goals and BTTS 1.01–1000. These are input
+sanity checks, not a live-odds validator and not evidence that a particular price is fair.
+
+A price can pass the model’s break-even line and still be a high-variance research lead. The
+panel therefore adds **research flags** for outcomes that are less likely than not, priced at
+4.00 or longer, or where the model probability is at least 15 percentage points above the
+market-implied probability. These flags do not change the arithmetic; they stop a green price
+test from being read as a low-risk pick. The strategy page and AI opinion use the same
+guardrails.
 
 Every verdict is deliberately conditional, because the model's percentages are estimates and
 the model's own record against real prices is negative: a **reality check sits inside the
 panel** — over 101,518 backtested matches against real closing prices, this model's picks
 returned −3.0% at the best available price, its "beats-the-price" picks −6.2%, and the closing
-line out-predicted it. A green verdict means the price clears the model's fair line — a filter
-for checking the match further, **never proof of an edge**.
+line out-predicted it. A green verdict means the supplied price passes the model's conditional price
+test — a filter for checking the match further, **never proof of an edge**.
 
 Why the panel exists: the model's top three scorelines landed in **29.1%** of the saved matches
 against the 28.2% it claimed, so the percentages are honest — but correct-score is the
@@ -552,15 +565,16 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-151 tests across twenty-one files. The page-level ones load `index.html` and check what
+157 tests across twenty-one files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
 both directions and equals 1.00 at league-average inputs, goals prevented accepts
-its full −50–50 range, the price gate draws six scores plus four grouped markets
-with `needs = 1 / p` on every row and never claims a bet is good (the reality check
-and the conditional verdict strings are pinned), typed gate prices do not carry into
-a different match, the "as it stood" history excludes matches settled after the
+its full −50–50 range, the price gate draws six scores plus both sides of ten grouped
+markets with `needs = 1 / p` on every row and never claims a bet is good (the reality
+check and the conditional verdict strings are pinned), the supplied-price comparison
+updates, rejects invalid inputs, and keeps research flags on risky passes, typed gate prices do not carry into a different
+match, the "as it stood" history excludes matches settled after the
 prediction was saved, a pasted Sofascore line is parsed into the five
 numbers (including `xG` vs `xGOT`, decimal commas, a negative goals prevented, and a
 two-team block split by the team names — including a name that contains the other's),

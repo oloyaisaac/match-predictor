@@ -84,7 +84,7 @@ test('returns the AI opinion with a calculated comparison against the model',asy
   const r=response();await handler(post(JSON.stringify({...input,odds:[[2.1,3.4,3.5],null,null]})),r);
   assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen');assert.deepEqual(r.body.skipped,[]);assert.equal(r.body.usage.output_tokens,200);
   assert.deepEqual(r.body.analysis,{...answer,main_prediction:{...answer.main_prediction,label:'Home win (Home FC)'}},'already-consistent percentages come back unchanged');
-  assert.deepEqual(r.body.comparison.main_prediction,{outcome:'Home win',ai_pct:50,model_pct:52.6,market_pct:45.1,model_agrees:true,model_top:'Home win',ai_flag:false});
+  assert.deepEqual(r.body.comparison.main_prediction,{outcome:'Home win',ai_pct:50,model_pct:52.6,market_pct:45.1,model_agrees:true,model_top:'Home win',ai_flag:false,risk_flags:[]});
   const c=r.body.comparison,home=c.outcomes[0],over=c.outcomes[3];
   assert.deepEqual(c.outcomes.map(o=>o.outcome),handler.OUTCOMES);assert.equal(home.ai_pct,50);assert.equal(home.model_pct,52.6);assert.equal(home.difference_pp,-2.6);
   assert.equal(home.market_pct,45.1);assert.equal(home.ai_edge_pp,4.9);assert.equal(home.ai_flag,false,'AI edge below 5 points is not flagged');assert.equal(home.model_flag,true);
@@ -185,10 +185,11 @@ test('the main prediction is set against the model and the market',async()=>{
   let c=view({outcome:'home_win'},{},priced);
   assert.equal(Client.predictionSummary(c),'The AI gives this 50.0%. The model agrees: it gives 52.6%, also its most likely outcome in this market. The bookmaker’s odds imply 45.1%.');
   c=view({outcome:'under_2_5'},{},priced);
-  assert.deepEqual(c.main_prediction,{outcome:'Under 2.5',ai_pct:53,model_pct:47.9,market_pct:null,model_agrees:false,model_top:'Over 2.5',ai_flag:false});
+  assert.deepEqual(c.main_prediction,{outcome:'Under 2.5',ai_pct:53,model_pct:47.9,market_pct:null,model_agrees:false,model_top:'Over 2.5',ai_flag:false,risk_flags:[]});
   assert.equal(Client.predictionSummary(c),'The AI gives this 53.0%. The model disagrees: it gives 47.9% and makes Over 2.5 more likely.');
   c=view({outcome:'away_win'},{home_win:20,draw:25,away_win:55},priced);
   assert.equal(c.main_prediction.model_agrees,false);assert.equal(c.main_prediction.model_top,'Home win');assert.equal(c.main_prediction.ai_flag,true);assert.equal(c.main_prediction.market_pct,27.1);
+  assert.deepEqual(c.main_prediction.risk_flags,['estimate far above market']);assert.match(Client.predictionSummary(c),/Research flags: estimate far above market/);
   // an answer whose pick contradicts its own numbers is skipped and the next model is used
   mockFetch((url,options)=>JSON.parse(options.body).model==='gemini-4-hydrogen'?reply(200,interaction({...answer,main_prediction:{outcome:'draw',reason:'x'}})):reply(200,interaction(answer)));
   const r=response();await handler(post(input),r);

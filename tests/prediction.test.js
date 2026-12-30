@@ -145,13 +145,19 @@ test('league-average defensive inputs give an index of one', () => {
   assert.equal(e.def_idx_h.textContent, '1.0000');
 });
 
-test('the price gate draws the six scores and four grouped markets, each with the price it needs', () => {
+test('the price gate draws the six scores and both sides of ten grouped markets, each with the price it needs', () => {
   const { elements: e } = app();
   const scores = e.gate_scores.innerHTML;
   const markets = e.gate_markets.innerHTML;
   assert.equal((scores.match(/<tr data-key="score_\d+_\d+"/g) || []).length, 6, 'six scorelines');
   assert.equal((scores.match(/<input[^>]+data-key="score_/g) || []).length, 6, 'a price box on every one');
-  assert.equal((markets.match(/<tr data-key="(res|dc|ou|btts)_/g) || []).length, 4, 'one result, one double chance, one goals line, BTTS');
+  assert.equal((markets.match(/<tr data-key="(res|dc|ou|btts)_/g) || []).length, 10, 'three results, three double chances, two goals sides, two BTTS sides');
+  assert.match(markets, /Over 2\.5 goals/);
+  assert.match(markets, /Under 2\.5 goals/);
+  assert.match(markets, /Both teams to score — yes/);
+  assert.match(markets, /Both teams to score — no/);
+  assert.match(markets, /min="1\.05" max="1000"/, '1X2 prices use their own limits');
+  assert.match(scores, /min="2" max="1000"/, 'correct-score prices use their own limits');
   // "Needs" is 100 / percentage, printed to two decimals: check the first row against its own percentage.
   const first = scores.match(/<td class="name">[\d–]+<\/td><td>([\d.]+)%<\/td><td>([\d.]+)<\/td>/);
   assert.ok(first, 'the row prints a percentage and the price it needs next to it');
@@ -159,6 +165,7 @@ test('the price gate draws the six scores and four grouped markets, each with th
   // The percentage is printed to one decimal, so the check allows for that rounding.
   assert.ok(Math.abs(Number(first[2]) - 1 / p) < 0.06, 'needs is 1 / p');
   assert.match(e.gate_verdict.innerHTML, /Type the prices you can get/);
+  assert.match(e.gate_comparison.innerHTML, /Type valid prices/);
   assert.equal(e.gate.hidden, false, 'the panel is shown whenever there is a prediction');
 });
 
@@ -171,7 +178,7 @@ test('a verdict never claims the bet is good — the model\'s own record is nega
   assert.match(html, /never proof of an edge/);
   // The old assertive strings are gone; verdicts are conditional on the model being right.
   assert.doesNotMatch(html, /Play it:/);
-  assert.match(html, /clears fair line · /);
+  assert.match(html, /passes the model’s price test · /);
   assert.match(html, /if the model's percentage is right/);
 });
 
@@ -184,6 +191,34 @@ test('gate prices do not carry over when the match changes', () => {
   e.a_name.value = 'Lazio';
   run('calc()');
   assert.doesNotMatch(e.gate_scores.innerHTML, /value="9\.5"/, 'a new match starts with empty price boxes');
+});
+
+test('the supplied-price comparison updates when a price changes', () => {
+  const { elements: e, run } = app();
+  assert.doesNotMatch(e.gate_comparison.innerHTML, /Under 2\.5 goals/);
+  run('gatePrices.ou_under = 2.50; refreshGate();');
+  assert.match(e.gate_comparison.innerHTML, /Under 2\.5 goals/);
+  assert.match(e.gate_comparison.innerHTML, /2\.50/);
+  run('gatePrices.ou_under = 1.20; refreshGate();');
+  assert.match(e.gate_comparison.innerHTML, /1\.20/);
+  assert.match(e.gate_verdict.innerHTML, /No supplied price passes/);
+});
+
+test('invalid prices are highlighted and excluded from the comparison', () => {
+  const { elements: e, run } = app();
+  run("gateErrors.score_1_1 = {value: '1.01', message: Predictor.validatePrice('correctScore', '1.01')}; refreshGate();");
+  assert.match(e.gate_v_score_1_1.innerHTML, /from 2 to 1000/);
+  assert.match(e.gate_comparison.innerHTML, /Correct the highlighted prices/);
+  assert.match(e.gate_verdict.innerHTML, /Correct the highlighted prices/);
+});
+
+test('a passing price still carries research flags when the model is far above the market', () => {
+  const { elements: e, run } = app();
+  run('gatePrices.ou_over = 2.65; refreshGate();');
+  assert.match(e.gate_v_ou_over.innerHTML, /passes the model’s price test/);
+  assert.match(e.gate_v_ou_over.innerHTML, /estimate far above market/);
+  assert.match(e.gate_verdict.innerHTML, /Research flags: estimate far above market/);
+  assert.match(e.gate_verdict.innerHTML, /not a low-risk pick/);
 });
 
 test('the "as it stood" history excludes matches settled after the prediction', () => {

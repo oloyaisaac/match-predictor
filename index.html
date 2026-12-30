@@ -385,10 +385,10 @@
     <div class="scorelist" id="scorelist"></div>
 
     <h2 style="margin-top:22px;">✅ What to do with this match</h2>
-    <p class="hint" style="margin-top:0;">A bet only pays if the shop's price beats <b>100 ÷ the percentage</b> — that is the <b>Needs</b> column below. Under it, the same bet loses in the long run even when it wins tonight. Type the price you can actually get and this panel scores it for you.</p>
+    <p class="hint" style="margin-top:0;">The <b>Needs</b> column is <b>100 ÷ the model percentage</b>. If the model’s probability is right, a supplied price below Needs does not clear its conditional break-even line. Type prices you can actually get; this panel compares only those supplied prices and does not fetch live odds.</p>
     <div class="gate" id="gate" hidden>
       <div class="gate-verdict" id="gate_verdict" role="status" aria-live="polite"></div>
-      <p class="hint" id="gate_reality">Reality check: over 101,518 backtested matches against real closing prices, this model's picks returned −3.0% at the best available price, its “beats-the-price” picks −6.2%, and the closing line out-predicted it. A green verdict means the price clears the model's fair line — a filter for checking the match further, never proof of an edge.</p>
+      <p class="hint" id="gate_reality">Reality check: over 101,518 backtested matches against real closing prices, this model's picks returned −3.0% at the best available price, its “beats-the-price” picks −6.2%, and the closing line out-predicted it. A green verdict means the supplied price passes the model’s conditional price test — a filter for checking the match further, never proof of an edge.</p>
 
       <h3>Correct scores — the six most likely</h3>
       <div style="overflow-x:auto;">
@@ -407,6 +407,10 @@
         </table>
       </div>
       <p class="hint" id="gate_markets_note"></p>
+
+      <h3>Supplied-price comparison</h3>
+      <p class="hint" style="margin-top:0;">This compares only the prices you type; it does not fetch or discover live odds. Valid prices are ranked by the model’s estimated return, with the conditional verdict kept separate from any claim of profitability.</p>
+      <div id="gate_comparison"></div>
     </div>
 
     <h2 style="margin-top:22px;">🔢 Score probability matrix (%)</h2>
@@ -484,7 +488,7 @@
       <li><b>Defense strength:</b> a 50/50 blend of each team's share of the combined Goals prevented and the combined Duels won. If goals prevented is negative, both values are shifted equally until the lowest is zero. The two sides add up to 100%.</li>
       <li>Read it as matchups: the home attack goes up against the away defense, and vice versa.</li>
     </ul>
-    <p><b>Fair odds</b> (purple numbers) = 1 ÷ probability. If a bookmaker offers HIGHER odds than the fair odds, the model sees value. If lower, the market disagrees — be careful.</p>
+    <p><b>Fair odds</b> (purple numbers) = 1 ÷ probability. If the model’s probability is right, a higher offered price would be favourable; a lower price does not clear the model’s line. This is a conditional check, not a measured betting edge.</p>
     <p><b>Remember:</b> this is a guide, not a guarantee. Stats from only 5-6 matches can mislead. Always also check injuries, suspensions and motivation before deciding.</p>
   </details>
 
@@ -721,8 +725,9 @@ function renderWorth(probabilities){
 // when it does not, never a claim that the bet is good — the model's own record against
 // closing prices is negative (the reality check under the panel says so in numbers). It sits
 // under the scorelines because that is the point where "1-1, 11.2%" turns into a decision.
-let gateRows = [];       // {key, label, p, kind} for the match on screen, in table order
-let gatePrices = {};     // key -> the price the visitor typed; survives a recompute
+let gateRows = [];       // {key, label, p, kind, market} for the match on screen, in table order
+let gatePrices = {};     // key -> a valid numeric price the visitor typed; survives a recompute
+let gateErrors = {};     // key -> {value, message} for a price that fails input validation
 let gateMatchKey = '';   // the two team names the typed prices belong to
 
 function gateNeeds(p){
@@ -730,67 +735,99 @@ function gateNeeds(p){
   return Number.isFinite(needs) ? needs.toFixed(2) : '–';
 }
 
-function gateVerdictCell(p, key){
-  const judged = Predictor.gate(p, gatePrices[key]);
+function gateRiskHTML(row, price){
+  const risk = Predictor.riskFlags({probability: row.p, market: 1 / price, odds: price});
+  return risk.length ? `<br><span class="mini miss">Research: ${escapeHTML(risk.join(', '))}</span>` : '';
+}
+
+function gateVerdictCell(row){
+  const error = gateErrors[row.key];
+  if(error) return `<span class="miss">⚠ ${escapeHTML(error.message)}</span>`;
+  const judged = Predictor.gate(row.p, gatePrices[row.key]);
   if(!judged) return '<span class="mini">type a price</span>';
   const ev = judged.ev * 100;
   // Conditional by design: the verdict says what the price pays *if the model's percentage is
   // right*. It never says the bet is good — the model's own record against closing prices is
   // negative (see the reality check under the banner).
-  return judged.pass
-    ? `<span class="hit">✓ clears fair line · ${ev >= 0 ? '+' : ''}${ev.toFixed(0)}% if right</span>`
-    : `<span class="miss">✗ under fair line · ${ev.toFixed(0)}% if right</span>`;
+  const verdict = judged.pass
+    ? `<span class="hit">✓ passes the model’s price test · ${ev >= 0 ? '+' : ''}${ev.toFixed(0)}% if right</span>`
+    : `<span class="miss">✗ does not pass · ${ev.toFixed(0)}% if right</span>`;
+  return verdict + gateRiskHTML(row, gatePrices[row.key]);
 }
 
 function gateRowHTML(row){
+  const limits = Predictor.PRICE_LIMITS[row.market];
   const price = gatePrices[row.key];
+  const raw = price !== undefined ? price : (gateErrors[row.key]?.value ?? '');
   return `<tr data-key="${row.key}">`
     + `<td class="name">${escapeHTML(row.label)}</td>`
     + `<td>${(row.p * 100).toFixed(1)}%</td>`
     + `<td>${gateNeeds(row.p)}</td>`
-    + `<td><input type="number" inputmode="decimal" step="0.01" min="1" data-key="${row.key}"`
-    + ` value="${price === undefined ? '' : price}" aria-label="the price you can get for ${escapeHTML(row.label)}"></td>`
-    + `<td class="verdict" id="gate_v_${row.key}">${gateVerdictCell(row.p, row.key)}</td></tr>`;
+    + `<td><input type="number" inputmode="decimal" step="0.01" min="${limits.min}" max="${limits.max}" data-key="${row.key}"`
+    + ` value="${raw}" aria-label="the price you can get for ${escapeHTML(row.label)}"></td>`
+    + `<td class="verdict" id="gate_v_${row.key}">${gateVerdictCell(row)}</td></tr>`;
 }
 
-// Re-score every row against the prices that have been typed, and put the verdict on top.
+// Re-score every row against the prices that have been typed, and rebuild the ranked comparison.
 function refreshGate(){
-  let judged = 0, best = null;
+  const judgedRows = [];
   for(const row of gateRows){
     const cell = document.getElementById('gate_v_' + row.key);
-    const judgedRow = Predictor.gate(row.p, gatePrices[row.key]);
+    const error = gateErrors[row.key];
+    const judgedRow = error ? null : Predictor.gate(row.p, gatePrices[row.key]);
     if(cell){
-      cell.innerHTML = gateVerdictCell(row.p, row.key);
+      cell.innerHTML = gateVerdictCell(row);
       const tr = cell.parentElement;
       if(tr) { tr.classList.toggle('pass', !!judgedRow && judgedRow.pass); tr.classList.toggle('fail', !!judgedRow && !judgedRow.pass); }
     }
-    if(!judgedRow) continue;
-    judged++;
-    if(judgedRow.pass && (!best || judgedRow.ev > best.judged.ev)) best = { row, judged: judgedRow };
+    if(judgedRow) judgedRows.push({ row, judged: judgedRow });
+  }
+
+  const comparison = document.getElementById('gate_comparison');
+  if(comparison){
+    if(!judgedRows.length){
+      comparison.innerHTML = Object.keys(gateErrors).length
+        ? '<p class="hint miss">Correct the highlighted prices to build a comparison.</p>'
+        : '<p class="hint">Type valid prices to build a comparison.</p>';
+    } else {
+      const rows = judgedRows.slice().sort((a, b) => b.judged.ev - a.judged.ev);
+      comparison.innerHTML = '<table class="worth"><thead><tr><th class="name">Supplied market</th><th>Price</th><th>Needs</th><th>Model return*</th><th>Verdict</th></tr></thead><tbody>'
+        + rows.map(({row, judged}) => `<tr><td class="name">${escapeHTML(row.label)}</td><td>${gatePrices[row.key].toFixed(2)}</td><td>${gateNeeds(row.p)}</td>`
+          + `<td>${(judged.ev * 100).toFixed(0)}%</td><td>${judged.pass ? '<span class="hit">passes model price test</span>' : '<span class="miss">does not pass</span>'}${gateRiskHTML(row, gatePrices[row.key])}</td></tr>`).join('')
+        + '</tbody></table><p class="hint">* Model return = model probability × supplied price − 1, only if the model’s probability is right.</p>';
+    }
   }
 
   const box = document.getElementById('gate_verdict');
   if(!box) return;
   box.classList.remove('say-pass', 'say-fail');
+  const best = judgedRows.filter(item => item.judged.pass).sort((a, b) => b.judged.ev - a.judged.ev)[0];
   if(best){
+    const bestRisk = Predictor.riskFlags({probability: best.row.p, market: 1 / gatePrices[best.row.key], odds: gatePrices[best.row.key]});
+    const riskLine = bestRisk.length ? ` <b>Research flags: ${escapeHTML(bestRisk.join(', '))}.</b> This is not a low-risk pick; verify team news, form and the current price before treating it as anything more than a research lead.` : '';
     box.classList.add('say-pass');
-    const others = judged > 1 ? ` It is the strongest of the ${judged} prices you typed; anything else on this match is below the line or worth less.` : '';
-    box.innerHTML = `<b>Strongest price the model likes: ${escapeHTML(best.row.label)} at ${gatePrices[best.row.key].toFixed(2)}.</b> `
+    const others = judgedRows.length > 1 ? ` It is the strongest of the ${judgedRows.length} valid prices entered.` : '';
+    box.innerHTML = `<b>Strongest supplied price that passes the model’s price test: ${escapeHTML(best.row.label)} at ${gatePrices[best.row.key].toFixed(2)}.</b> `
       + `The model says it needs ${gateNeeds(best.row.p)}, so the price pays ${(best.judged.ev * 100).toFixed(0)}% more than the chance is worth — <b>if the model's percentage is right</b>. `
-      + `The model's own record against closing prices is negative (see the reality check below), so treat this as a match worth checking, not a bet to place.${others}`;
+      + `The model's own record against closing prices is negative (see the reality check below), so treat this as a match worth checking, not a bet to place.${riskLine}${others}`;
     return;
   }
-  if(judged){
+  if(judgedRows.length){
     box.classList.add('say-fail');
-    box.innerHTML = '<b>No bet at these prices — on the model\'s numbers.</b> Every price you typed is under the Needs column, so the shop is paying less than the chance is worth, and the model\'s picks have historically lost to the closing line anyway. '
-      + 'Either find a bigger price or leave the match alone.';
+    box.innerHTML = '<b>No supplied price passes the model’s price test.</b> Every valid price entered is under the Needs column, so it does not clear the model’s conditional break-even line. '
+      + 'This is not evidence that the match is safe to bet on or avoid; it only means the supplied prices do not pass this model’s test.';
+    return;
+  }
+  if(Object.keys(gateErrors).length){
+    box.classList.add('say-fail');
+    box.innerHTML = '<b>Correct the highlighted prices.</b> The comparison only includes prices inside each market’s input limits.';
     return;
   }
   const first = gateRows.find(row => row.kind === 'score');
   const grouped = gateRows.filter(row => row.kind === 'market').sort((a, b) => b.p - a.p)[0];
   box.innerHTML = '<b>Type the prices you can get.</b> '
-    + (first ? `The most likely correct score needs ${gateNeeds(first.p)} and shops usually pay 5–7 for it, so expect the six to fail this test. ` : '')
-    + (grouped ? `The strongest grouped bet in this match is <b>${escapeHTML(grouped.label)}</b>, which needs ${gateNeeds(grouped.p)}.` : '');
+    + (first ? `The most likely correct score needs ${gateNeeds(first.p)}; correct-score prices are usually much shorter than that. ` : '')
+    + (grouped ? `The highest-probability grouped market shown is <b>${escapeHTML(grouped.label)}</b>, which needs ${gateNeeds(grouped.p)}.` : '');
 }
 
 function renderGate(model, probs){
@@ -804,32 +841,27 @@ function renderGate(model, probs){
   const aName = document.getElementById('a_name').value || 'Away';
 
   // A price typed for one match must not silently score another: when the two team names
-  // change, every typed price is dropped so the next match starts clean. (The price boxes
-  // re-render empty, so what was carried is always visible, never assumed.)
+  // change, every typed price and validation error is dropped so the next match starts clean.
   const matchKey = hName + ' ⟂ ' + aName;
-  if (matchKey !== gateMatchKey) { gatePrices = {}; gateMatchKey = matchKey; }
+  if (matchKey !== gateMatchKey) { gatePrices = {}; gateErrors = {}; gateMatchKey = matchKey; }
 
   gateRows = Predictor.topScorelines(model.grid, 6).map(s => ({
-    key: 'score_' + s.home + '_' + s.away, label: s.home + '–' + s.away, p: s.p, kind: 'score'
+    key: 'score_' + s.home + '_' + s.away, label: s.home + '–' + s.away, p: s.p, kind: 'score', market: 'correctScore'
   }));
 
-  // The same grid, grouped into the markets that carry a normal margin. Only the side the
-  // model prefers is shown — the other side is the same bet at a worse price.
-  const sides = [['home', hName + ' win'], ['draw', 'Draw'], ['away', aName + ' win']];
-  const side = sides.reduce((x, y) => (probs[y[0]] > probs[x[0]] ? y : x));
-  const dc = probs.homeOrDraw >= probs.awayOrDraw
-    ? { key: 'dc_1x', label: '1X (home or draw)', p: probs.homeOrDraw }
-    : { key: 'dc_x2', label: 'X2 (away or draw)', p: probs.awayOrDraw };
-  const goals = probs.over25 >= probs.under25
-    ? { key: 'ou_over', label: 'Over 2.5 goals', p: probs.over25 }
-    : { key: 'ou_under', label: 'Under 2.5 goals', p: probs.under25 };
-  const btts = probs.btts >= 0.5
-    ? { key: 'btts_yes', label: 'Both teams to score — yes', p: probs.btts }
-    : { key: 'btts_no', label: 'Both teams to score — no', p: 1 - probs.btts };
-
+  // The same grid, grouped into markets. Both sides are listed so the comparison can respond
+  // to the price supplied for either side rather than silently hiding the other one.
   gateRows = gateRows.concat([
-    { key: 'res_' + side[0], label: side[1], p: probs[side[0]], kind: 'market' },
-    { ...dc, kind: 'market' }, { ...goals, kind: 'market' }, { ...btts, kind: 'market' }
+    { key: 'res_home', label: hName + ' win', p: probs.home, kind: 'market', market: '1x2' },
+    { key: 'res_draw', label: 'Draw', p: probs.draw, kind: 'market', market: '1x2' },
+    { key: 'res_away', label: aName + ' win', p: probs.away, kind: 'market', market: '1x2' },
+    { key: 'dc_1x', label: '1X (home or draw)', p: probs.homeOrDraw, kind: 'market', market: 'doubleChance' },
+    { key: 'dc_x2', label: 'X2 (away or draw)', p: probs.awayOrDraw, kind: 'market', market: 'doubleChance' },
+    { key: 'dc_12', label: '12 (no draw)', p: probs.noDraw, kind: 'market', market: 'doubleChance' },
+    { key: 'ou_over', label: 'Over 2.5 goals', p: probs.over25, kind: 'market', market: 'goals' },
+    { key: 'ou_under', label: 'Under 2.5 goals', p: probs.under25, kind: 'market', market: 'goals' },
+    { key: 'btts_yes', label: 'Both teams to score — yes', p: probs.btts, kind: 'market', market: 'btts' },
+    { key: 'btts_no', label: 'Both teams to score — no', p: 1 - probs.btts, kind: 'market', market: 'btts' }
   ]);
 
   const scoreRows = gateRows.filter(row => row.kind === 'score');
@@ -842,20 +874,37 @@ function renderGate(model, probs){
     `The six together cover ${(coverage * 100).toFixed(0)}% of all outcomes, and even the first one is only about one match in ${oneIn}. `
     + 'Correct-score prices carry the widest margin in football, and it is loaded hardest on the popular scores — exactly the ones at the top of this list.';
   document.getElementById('gate_markets_note').textContent =
-    'Read off the same grid as the six scores, but grouped: a margin closer to 5% than 25%, and each one covers most of the matches. '
-    + 'When the scoreline prices fail the gate, a playable price is usually here.';
+    'Both sides of each grouped market are listed so a price for either side can be compared. '
+    + 'The comparison below uses only the prices you supply; it does not fetch or discover live odds.';
 
   wrap.hidden = false;
   refreshGate();
 }
 
-// One listener for every price box: typing re-scores that row and the verdict above.
+// One listener for every price box: typing validates the price and rebuilds the comparison.
 document.getElementById('gate').addEventListener('input', event => {
   const input = event.target.closest('input[data-key]');
   if(!input) return;
-  const value = Number(input.value);
-  if(Number.isFinite(value) && value > 1) gatePrices[input.dataset.key] = value;
-  else delete gatePrices[input.dataset.key];
+  const key = input.dataset.key;
+  const row = gateRows.find(item => item.key === key);
+  if(!row) return;
+  const raw = input.value;
+  if(raw.trim() === ''){
+    delete gatePrices[key];
+    delete gateErrors[key];
+    input.setAttribute('aria-invalid', 'false');
+  } else {
+    const error = Predictor.validatePrice(row.market, raw);
+    if(error){
+      delete gatePrices[key];
+      gateErrors[key] = { value: raw, message: error };
+      input.setAttribute('aria-invalid', 'true');
+    } else {
+      gatePrices[key] = Number(raw);
+      delete gateErrors[key];
+      input.setAttribute('aria-invalid', 'false');
+    }
+  }
   refreshGate();
 });
 
