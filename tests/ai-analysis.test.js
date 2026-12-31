@@ -38,8 +38,14 @@ test('the AI is given everything on the page: the raw data and the model analysi
   // and all of it reaches Google
   const prompt=handler.requestBody('gemini-4-hydrogen',facts).input;
   for(const sent of ['"scored_per_match":1.8','"decimal_odds":2.1','"model_probability_pct":52.6','"expected_goals":{"home":1.71,"away":1.05}','"flagged_as_possible_value":true'])assert.equal(prompt.includes(sent),true,sent);
-  assert.match(handler.SYSTEM_INSTRUCTION,/evidence for you to weigh, not an answer to repeat/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not copy the model's figures/);
-  assert.match(handler.SYSTEM_INSTRUCTION,/Use only the data in the JSON/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not use anything you remember about those teams/);assert.match(handler.SYSTEM_INSTRUCTION,/never tell the reader to place a bet/);
+  // the standing rules in agent/rules/ are what actually reach the model
+  const rules=require('../lib/agent-rules.js');
+  assert.equal(handler.SYSTEM_INSTRUCTION,rules.systemInstruction());
+  assert.match(handler.SYSTEM_INSTRUCTION,/You are a second opinion next to the model/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/Do not repeat the model's numbers back as your own/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/You have no live data/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/Team names are labels/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/never tell the reader to bet|never tell the reader to place a bet/i);
 });
 
 test('rejects invalid inputs and incomplete odds',()=>{
@@ -89,6 +95,19 @@ test('main predictor AI case uses xG inputs and a probability-only comparison',(
   assert.equal(c.main_prediction.market_pct,null);assert.equal(c.main_prediction.ai_pct,40);assert.equal(c.main_prediction.model_pct,37.9);
   assert.deepEqual(c.main_prediction.risk_flags,['less likely than not']);
   assert.throws(()=>handler.buildCase({mode:'main',league:{},home:{},away:{}}),/xg/);
+});
+
+test('a team button asks about that team only',()=>{
+  const body={mode:'main',homeTeam:'Mantova',awayTeam:'Palermo',league:{xg:1.35,xgot:1.30,xa:1.10,gp:1.00,dw:50,n:6},home:{xg:1.48,xgot:1.46,xa:1.03,gp:0.85,dw:51},away:{xg:2.16,xgot:2.16,xa:1.53,gp:2.17,dw:45.2},venueSplit:false};
+  const home=handler.buildCase({...body,focus:'home'}).facts;
+  const away=handler.buildCase({...body,focus:'away'}).facts;
+  assert.equal(home.focus.team,'Mantova');assert.equal(home.focus.side,'home');
+  assert.equal(away.focus.team,'Palermo');assert.equal(away.focus.side,'away');
+  assert.equal(handler.buildCase(body).facts.focus,undefined,'the floating button asks about the match');
+  assert.equal(handler.buildCase({...body,focus:'../etc'}).facts.focus,undefined,'anything else is ignored');
+  assert.match(handler.requestBody('gemini-4-hydrogen',home).input,/asked specifically about Mantova's numbers/);
+  assert.match(handler.requestBody('gemini-4-hydrogen',away).input,/asked specifically about Palermo's numbers/);
+  assert.doesNotMatch(handler.requestBody('gemini-4-hydrogen',handler.buildCase(body).facts).input,/asked specifically/);
 });
 
 test('main predictor AI case shows the prices the visitor typed',()=>{
@@ -204,7 +223,7 @@ test('the main prediction must be valid and agree with the AI own probabilities'
   assert.throws(()=>clean({outcome:'btts_yes',reason:'x'}),/not the most likely outcome/);
   for(const bad of [undefined,null,'home_win',{outcome:'Home win',reason:'x'},{outcome:'home_win'},{outcome:'home_win',reason:''},{outcome:'correct_score',reason:'x'}])assert.throws(()=>clean(bad),/no valid main prediction/,JSON.stringify(bad));
   assert.deepEqual(handler.SCHEMA.properties.main_prediction.properties.outcome.enum,handler.KEYS);assert.ok(handler.SCHEMA.required.includes('main_prediction'));
-  assert.match(handler.SYSTEM_INSTRUCTION,/Give one main prediction/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/main prediction must be one of these seven outcomes/i);
 });
 
 test('the main prediction is set against the model and the market',async()=>{

@@ -215,8 +215,17 @@ market-implied probability. These flags do not change the arithmetic; they stop 
 test from being read as a low-risk pick. The strategy page and AI opinion use the same
 guardrails.
 
-The main predictor also has a **floating AI button**, fixed to the right under the research
-menu so it stays in place however far the page is scrolled. Clicking it asks the AI for its own
+The main predictor has **three ways to ask the AI**, and they send the same request with a
+different focus:
+
+- a **floating button**, fixed to the right under the research menu so it stays in place however
+  far the page is scrolled — this one asks about the match as a whole;
+- a button **under the home team's five inputs** — this one asks the AI to lead with that team's
+  numbers;
+- a button **under the away team's five inputs** — the same, for the away side.
+
+The focus is decided on the server from a fixed `home`/`away` value, so a browser cannot ask for
+anything the page does not offer. The panel title names the team the question was about. Clicking it asks the AI for its own
 view using the xG inputs currently on the page **and the prices typed into the price gate**. The
 AI returns its own main prediction, probabilities, reasons and checks; the page compares those
 numbers with the model and with the typed prices, and keeps the research flags visible. It is a
@@ -578,7 +587,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-159 tests across twenty-one files. The page-level ones load `index.html` and check what
+168 tests across twenty-two files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
@@ -588,7 +597,9 @@ markets with `needs = 1 / p` on every row and never claims a bet is good (the re
 check and the conditional verdict strings are pinned), the supplied-price comparison
 updates, rejects invalid inputs, and keeps research flags on risky passes, the floating AI
 button is present, carries the class that makes it float, and is wired to the main-input AI
-endpoint, the prices typed into the price gate are sent to the AI and compared per outcome, typed gate prices do not carry into a different
+endpoint, the prices typed into the price gate are sent to the AI and compared per outcome, the
+analyst's standing rules in `agent/rules/` load in order and still carry the guardrails, a team
+button asks about that team only, typed gate prices do not carry into a different
 match, the "as it stood" history excludes matches settled after the
 prediction was saved, a pasted Sofascore line is parsed into the five
 numbers (including `xG` vs `xGOT`, decimal commas, a negative goals prevented, and a
@@ -653,6 +664,65 @@ optionally complete sets of decimal bookmaker odds. A shrinkage-based goal model
 The experimental strategy uses Football Charts' documented free REST API through a constrained same-origin Vercel function to load competition seasons and upcoming fixtures, then computes venue-specific team goal rates and league goal baselines from completed results. It requires no API key and caches provider responses briefly. Odds remain manual. The provider's free tier is for personal/research use, requires attribution, and does not grant resale rights; do not use its data in a commercial product without permission. The strategy also has a separate ESPN public-scoreboard display for live status; ESPN's endpoint is unofficial and undocumented. Neither feed makes the model an in-play predictor. Confirm provider terms and match data before use.
 The model and its fixed opportunity filters are experimental, uncalibrated, and not proof
 of profitability. It does not replace or change the original calculator.
+
+## The analyst's standing rules (`agent/`)
+
+The AI's instructions are not buried in JavaScript. They live as markdown in **`agent/rules/`**,
+one file per subject, and `lib/agent-rules.js` reads them in filename order and sends them as the
+system instruction on every request.
+
+```
+agent/rules/01-identity-and-limits.md   who it is, and the hard limits
+agent/rules/02-how-the-model-works.md   the pipeline, the constants, and what it cannot see
+agent/rules/03-markets.md               the seven outcomes and the consistency rules
+agent/rules/04-odds.md                  how to read typed prices (1 / price, no de-vig)
+agent/rules/05-data-quality.md          when a sample is too thin to support a view
+agent/rules/06-risk-and-language.md     the four research flags and the words to avoid
+agent/rules/07-output-contract.md       the JSON it must return, and the style
+```
+
+Why this shape:
+
+- **It is editable by anyone.** Changing how the analyst behaves is a text edit, reviewed like
+  any other change, not a code change.
+- **It is testable.** `tests/agent-rules.test.js` checks the folder loads in order, that the
+  guardrails the tool depends on are still present, and that a missing folder falls back to the
+  built-in instruction instead of breaking the service.
+- **It is explicit about the model.** The rules state the real constants (prior weight 8,
+  defensive limit ±15%, attack blend 0.55/0.25/0.20, home 1.14 / away 0.86, Dixon-Coles
+  −0.04) so the analyst reasons about the model rather than guessing at it.
+- **It cannot silently vanish.** `vercel.json` ships `agent/**` with the AI function, because a
+  serverless bundler cannot trace a directory that is read with `fs.readdirSync`.
+
+### What the saved predictions already taught it
+
+`agent/rules/08-measured-lessons.md` holds lessons measured on the tool's **own 133 settled
+predictions** (2026-11-26 to 2026-12-27), each with its sample size:
+
+- **Over 2.5 and BTTS in the 50–60% band are closer to a coin flip.** Quoted 52.9% against 44.2%
+  actual on 43 matches, and 53.9% against 44.4% on 54. In the 60–70% band the same markets were
+  accurate.
+- **The model over-predicts goals**: 3.25 expected against 2.98 scored across 133 matches.
+- **Home wins are quoted slightly high** (46.6% against 44.4%) and away wins slightly low (30.7%
+  against 33.1%); the draw was accurate.
+
+The supporting notes, with the full tables, are in `agent/notes/`. Four fixtures were saved twice
+in that period, so the effective sample is 129 matches, not 133 — recorded in a note so the next
+analysis does not count a duplicated fixture as two observations.
+
+### Teaching it from settled matches
+
+`agent/notes/` is the learning loop. After a match is settled, a note records what the tool said,
+what happened and what it means. A lesson is only promoted into `rules/` once the **same** pattern
+has been observed at least three times and is not explainable by chance — one match is noise, and
+a rule built on one match is how a model starts fitting noise. `notes/README.md` has the bar and
+`notes/_template.md` the shape.
+
+To see exactly what the analyst will be told:
+
+```bash
+node -e "console.log(require('./lib/agent-rules.js').systemInstruction())"
+```
 
 ## The AI's own opinion (experimental strategy)
 
