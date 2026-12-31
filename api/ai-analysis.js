@@ -18,7 +18,13 @@ const API = 'https://generativelanguage.googleapis.com/v1beta';
 // They are tried in order, so a model that is missing, retired or out of quota for this
 // key is skipped. Do not add gemini-2.5-*, gemini-2.0-* or gemini-1.5-* (deprecated or shut
 // down), or gemini-4-carbon / gemini-4-argon (paid tier only).
-const DEFAULT_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+//
+// Order matters, and it is the small model first. A live probe on 2026-12-31 measured the free
+// tier: gemini-4-hydrogen never answered inside 12s, gemini-3.8-flash returned 503 "high demand",
+// and gemini-3.5-flash-lite answered in 4.0s. Leading with the big models meant every request
+// spent most of its budget failing before reaching one that works. Lite is the model that is
+// actually available; the larger ones stay as fallbacks when it fails.
+const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen'];
 const MODEL_ID = /^[a-z0-9][a-z0-9.-]{2,63}$/;
 
 const GROUPS = [['Home win', 'Draw', 'Away win'], ['Over 2.5', 'Under 2.5'], ['BTTS yes', 'BTTS no']];
@@ -72,7 +78,7 @@ const CONFIDENCE = ['low', 'medium', 'high'];
 const SUM_TOLERANCE = 3; // percentage points a market may be off 100 before the answer is rejected
 
 const TOTAL_BUDGET_MS = 110000;  // all model attempts together
-const ATTEMPT_TIMEOUT_MS = 45000; // one model attempt
+const ATTEMPT_TIMEOUT_MS = 25000; // one model attempt: the free tier either answers in seconds or not at all
 const RATE_LIMIT = { max: 8, windowMs: 10 * 60 * 1000 };
 const CHECK_CACHE_MS = 5 * 60 * 1000;
 
