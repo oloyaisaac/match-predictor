@@ -97,6 +97,23 @@ test('main predictor AI case uses xG inputs and a probability-only comparison',(
   assert.throws(()=>handler.buildCase({mode:'main',league:{},home:{},away:{}}),/xg/);
 });
 
+test('a chain stage asks its own question and carries the earlier opinions',()=>{
+  const body={mode:'main',homeTeam:'Mantova',awayTeam:'Palermo',league:{xg:1.35,xgot:1.30,xa:1.10,gp:1.00,dw:50,n:6},home:{xg:1.48,xgot:1.46,xa:1.03,gp:0.85,dw:51},away:{xg:2.16,xgot:2.16,xa:1.53,gp:2.17,dw:45.2},venueSplit:false};
+  const teams=handler.buildCase({...body,stage:'teams'}).facts;
+  assert.equal(teams.stage,'teams');assert.equal(teams.prior_opinions.length,0);
+  assert.match(handler.requestBody('gemini-4-hydrogen',teams).input,/stage 1 of 3/);
+  const odds=handler.buildCase({...body,stage:'odds',prior:[{stage:'teams',text:'Mantova look thin.'}]}).facts;
+  const input=handler.requestBody('gemini-4-hydrogen',odds).input;
+  assert.match(input,/stage 2 of 3/);assert.match(input,/Mantova look thin/);
+  assert.match(input,/not data/, 'the earlier opinion is labelled as reasoning, not as a fact');
+  assert.equal(handler.buildCase(body).facts.stage,undefined,'no stage means one opinion about the match');
+  assert.throws(()=>handler.buildCase({...body,stage:'finale'}),e=>e.status===400);
+  assert.throws(()=>handler.buildCase({...body,stage:'final',prior:'x'}),e=>e.status===400);
+  assert.throws(()=>handler.buildCase({...body,stage:'final',prior:[{stage:'nope',text:'x'}]}),e=>e.status===400);
+  assert.throws(()=>handler.buildCase({...body,stage:'final',prior:[{stage:'teams',text:'   '}]}),e=>e.status===400);
+  assert.throws(()=>handler.buildCase({...body,stage:'final',prior:Array.from({length:4},(_,i)=>({stage:'teams',text:'x'+i}))}),e=>e.status===400);
+});
+
 test('a team button asks about that team only',()=>{
   const body={mode:'main',homeTeam:'Mantova',awayTeam:'Palermo',league:{xg:1.35,xgot:1.30,xa:1.10,gp:1.00,dw:50,n:6},home:{xg:1.48,xgot:1.46,xa:1.03,gp:0.85,dw:51},away:{xg:2.16,xgot:2.16,xa:1.53,gp:2.17,dw:45.2},venueSplit:false};
   const home=handler.buildCase({...body,focus:'home'}).facts;

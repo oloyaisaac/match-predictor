@@ -222,7 +222,21 @@ different focus:
   far the page is scrolled — this one asks about the match as a whole;
 - a button **under the home team's five inputs** — this one asks the AI to lead with that team's
   numbers;
-- a button **under the away team's five inputs** — the same, for the away side.
+- a button **under the away team's five inputs** — the same, for the away side;
+- **Analyse both teams** and **Analyse the odds** — each runs one stage of the chain below.
+
+The floating button runs **all three stages in order**, and each stage is handed the opinions
+before it:
+
+1. **Both teams** — attack, defence and how far the sample can be trusted. No prices yet.
+2. **The odds** — the typed prices, judged against the model and against stage 1.
+3. **Final recommendation** — the standing rules, the inputs, and the AI's own two earlier
+   opinions, weighed into one answer.
+
+The earlier opinions travel as text and are labelled as the assistant's own reasoning, not as
+data, so a later stage cannot treat them as evidence. They are capped in length so a long answer
+cannot swamp the next stage. Each stage is a separate generation, so the chain costs three times
+the quota of one opinion — the two stage buttons exist so a reader can ask for one stage alone.
 
 The focus is decided on the server from a fixed `home`/`away` value, so a browser cannot ask for
 anything the page does not offer. The panel title names the team the question was about. Clicking it asks the AI for its own
@@ -587,7 +601,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-168 tests across twenty-two files. The page-level ones load `index.html` and check what
+175 tests across twenty-three files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in

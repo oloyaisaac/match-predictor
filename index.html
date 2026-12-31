@@ -178,6 +178,13 @@
   table.report td.name, table.report th.name{text-align:left;}
   table.report tr.explained td{color:var(--muted);}
 
+  /* The two stage buttons, and the running order of the chain. */
+  .chain-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0 4px}
+  .ai-chain{background:#161b22;color:#58a6ff;border:1px solid #2d3645;border-radius:10px;padding:10px 14px;font-size:.95rem;font-weight:600;cursor:pointer}
+  .ai-chain:hover{background:#1f2630}
+  .ai-chain:disabled{opacity:.55;cursor:default}
+  .chain-status{font-size:.85rem;color:var(--muted)}
+
   /* Ask-the-AI button under each team's five inputs. */
   .team-ai{margin-top:12px}
   .ai-team{width:100%;background:#25d366;color:#fff;border:0;border-radius:10px;padding:10px 12px;font-size:.95rem;font-weight:600;cursor:pointer}
@@ -193,6 +200,8 @@
   .ai-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;}
   .ai-modal-head button{background:none;border:0;color:var(--muted);font-size:1.6rem;line-height:1;cursor:pointer;}
   .ai-modal h3,.ai-modal h4{margin:14px 0 4px;}
+  .ai-stage{border-left:3px solid #25d366;padding:2px 0 2px 10px;margin:10px 0}
+  .ai-stage strong{display:block;color:#fff;font-size:.95rem;margin-bottom:2px}
   .ai-modal ul{margin:4px 0 0 20px;padding:0;color:#c9d4e0;}
   .ai-modal li{margin:4px 0;}
   .ai-risk{color:#e3b341;font-size:.82rem;}
@@ -303,6 +312,12 @@
         <button type="button" class="ai-team" id="aiAway" data-side="away">🤖 Ask the AI about the away side</button>
       </div>
     </div>
+  </div>
+
+  <div class="chain-row">
+    <button type="button" class="ai-chain" id="aiBoth">🤖 Analyse both teams</button>
+    <button type="button" class="ai-chain" id="aiOdds">🤖 Analyse the odds</button>
+    <span class="mini" id="chainStatus">The floating button runs all three stages in order.</span>
   </div>
 
   <button class="reset" onclick="resetDefaults()">↺ Reset to Mantova vs Palermo example</button>
@@ -529,6 +544,7 @@
       <button id="aiFloatClose" type="button" aria-label="Close">×</button>
     </div>
     <p id="aiFloatStatus" class="hint">The AI will study the inputs on this page and give its own view.</p>
+    <div id="aiFloatStages" hidden></div>
     <div id="aiFloatOutput" hidden>
       <p class="mini">AI main prediction</p>
       <h3 id="aiFloatPick"></h3>
@@ -1696,6 +1712,7 @@ if(typeof fetch === 'function' && typeof localStorage !== 'undefined' && documen
 // xG inputs (mode: 'main'). It is a second opinion, not a betting recommendation.
 let aiFloatBusy = false;
 let aiFloatFocus = null;   // 'home', 'away' or null — which team's numbers the reader asked about
+const STAGE_LABELS = { teams: 'Both teams', odds: 'The odds', final: 'Final recommendation' };
 function aiFocusLabel(focus){
   if(focus === 'home') return document.getElementById('h_name').value || 'the home side';
   if(focus === 'away') return document.getElementById('a_name').value || 'the away side';
@@ -1785,46 +1802,107 @@ function renderAiFloat(body){
   document.getElementById('aiFloatOutput').hidden = false;
   document.getElementById('aiFloatStatus').textContent = 'The AI’s opinion is ready. It is one view to weigh against the model, not a replacement for it.';
 }
-async function askAiFloat(focus){
-  if(focus === 'home' || focus === 'away') aiFloatFocus = focus;
+// One generation. `stage` is null for a single opinion, or 'teams' | 'odds' | 'final' for a
+// stage of the chain; `prior` carries the earlier opinions into the later ones.
+async function askAiStage(stage, prior){
+  const payload = aiMainPayload();
+  if(stage) payload.stage = stage;
+  if(prior && prior.length) payload.prior = prior;
+  const response = await fetch('/api/ai-analysis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const body = await response.json().catch(() => ({}));
+  if(!response.ok) throw new Error(body.error || `The AI service failed (${response.status}).`);
+  return body;
+}
+
+// A short text form of an opinion, so it can be handed to the next stage.
+function opinionText(body, stageLabel){
+  const a = body.analysis || {};
+  const bits = [a.headline, a.opinion, a.model_view, ...(a.reasoning || [])].filter(Boolean);
+  return `${stageLabel}: ${bits.join(' ')}`.slice(0, 1800);
+}
+
+function stageBox(stageLabel, body){
+  const wrap = document.getElementById('aiFloatStages');
+  const box = document.createElement('div');
+  box.className = 'ai-stage';
+  const title = document.createElement('strong');
+  title.textContent = stageLabel;
+  const text = document.createElement('p');
+  text.className = 'hint';
+  text.textContent = [body.analysis.headline, body.analysis.opinion].filter(Boolean).join(' ');
+  box.append(title, text);
+  wrap.append(box);
+}
+
+function setChainStatus(text){
+  const el = document.getElementById('chainStatus');
+  if(el) el.textContent = text;
+}
+
+async function askAiFloat(focus, stages){
   if(aiFloatBusy) return;
+  if(focus === 'home' || focus === 'away') aiFloatFocus = focus;
   const error = Predictor.validate(readValues());
   const status = document.getElementById('aiFloatStatus');
   if(error){ status.textContent = error; return; }
   const label = aiFocusLabel(aiFloatFocus);
   document.getElementById('aiFloatTitle').textContent = label ? 'AI opinion — ' + label + '\'s numbers' : 'AI opinion';
+  const stagesWrap = document.getElementById('aiFloatStages');
+  stagesWrap.replaceChildren();
+  stagesWrap.hidden = true;
   aiFloatBusy = true;
-  document.getElementById('aiFloatRun').disabled = true;
+  for(const id of ['aiFloatRun','aiBoth','aiOdds']) document.getElementById(id).disabled = true;
   document.getElementById('aiFloatOutput').hidden = true;
-  status.textContent = label
-    ? `The AI is studying ${label}\`s five numbers… this can take a minute or two.`
-    : 'The AI is forming its own opinion… this can take a minute or two.';
+
+  const plan = stages || [null];           // [null] = one opinion; ['teams','odds','final'] = the chain
+  const prior = [];
+  let last = null;
   try{
-    const response = await fetch('/api/ai-analysis', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(aiMainPayload())
-    });
-    const body = await response.json().catch(() => ({}));
-    if(!response.ok) throw new Error(body.error || `The AI service failed (${response.status}).`);
-    renderAiFloat(body);
+    for(let i = 0; i < plan.length; i++){
+      const stage = plan[i];
+      const stageLabel = stage ? STAGE_LABELS[stage] : (label ? label + '\'s numbers' : 'Whole match');
+      status.textContent = plan.length > 1
+        ? `Stage ${i + 1} of ${plan.length}: ${stageLabel}…`
+        : `The AI is forming its own opinion… this can take a minute or two.`;
+      if(plan.length > 1){
+        stagesWrap.hidden = false;
+        setChainStatus(`Running stage ${i + 1} of ${plan.length}: ${stageLabel}`);
+      }
+      last = await askAiStage(stage, prior);
+      if(stage){
+        stageBox(stageLabel, last);
+        prior.push({ stage, text: opinionText(last, stageLabel) });
+      }
+    }
+    renderAiFloat(last);
+    setChainStatus(plan.length > 1 ? 'All three stages are done. The final recommendation is above.' : 'The floating button runs all three stages in order.');
   }catch(err){
     status.textContent = `The AI could not give an opinion: ${err.message}`;
+    setChainStatus('The chain stopped. The stages that finished are still shown above.');
   }finally{
     aiFloatBusy = false;
-    document.getElementById('aiFloatRun').disabled = false;
+    for(const id of ['aiFloatRun','aiBoth','aiOdds']) document.getElementById(id).disabled = false;
   }
 }
+
 const aiFloat = document.getElementById('aiFloat');
 if(aiFloat){
   const overlay = document.getElementById('aiFloatOverlay');
-  const open = focus => { aiFloatFocus = focus; overlay.hidden = false; askAiFloat(focus); };
+  const open = (focus, stages) => { aiFloatFocus = focus; overlay.hidden = false; askAiFloat(focus, stages); };
   const close = () => { overlay.hidden = true; aiFloatFocus = null; };
-  aiFloat.addEventListener('click', () => open(null));
+  aiFloat.addEventListener('click', () => open(null, ['teams', 'odds', 'final']));
   for(const [id, side] of [['aiHome', 'home'], ['aiAway', 'away']]){
     const button = document.getElementById(id);
     if(button) button.addEventListener('click', () => open(side));
   }
+  const both = document.getElementById('aiBoth');
+  if(both) both.addEventListener('click', () => open(null, ['teams']));
+  const odds = document.getElementById('aiOdds');
+  if(odds) odds.addEventListener('click', () => open(null, ['odds']));
   document.getElementById('aiFloatClose').addEventListener('click', close);
   document.getElementById('aiFloatRun').addEventListener('click', () => askAiFloat());
   overlay.addEventListener('click', event => { if(event.target === overlay) close(); });
