@@ -23,6 +23,41 @@ const MODEL_ID = /^[a-z0-9][a-z0-9.-]{2,63}$/;
 
 const GROUPS = [['Home win', 'Draw', 'Away win'], ['Over 2.5', 'Under 2.5'], ['BTTS yes', 'BTTS no']];
 const OUTCOMES = GROUPS.flat();
+// The reader can ask for one stage or for all three in sequence. Each stage is a separate
+// generation; the client runs them in order and hands the earlier opinions to the later ones.
+const STAGES = {
+  teams: {
+    label: 'Both teams',
+    instruction: 'This is stage 1 of 3. Analyse both teams from their five numbers: attack, defence, how far the sample can be trusted, and what the matchup looks like. Do not discuss prices in this stage.'
+  },
+  odds: {
+    label: 'The odds',
+    instruction: 'This is stage 2 of 3. The prices the reader typed are in the data. Judge them against the model and against your own view from stage 1. Say for each typed price whether it is worth researching, and why.'
+  },
+  final: {
+    label: 'Final recommendation',
+    instruction: 'This is stage 3 of 3. Your own earlier opinions are below. Weigh them against the inputs and against the standing rules, then give your final recommendation: the one outcome you stand behind most and how strongly. Do not simply repeat stage 2.'
+  }
+};
+const STAGE_KEYS = Object.keys(STAGES);
+const PRIOR_LIMIT = 3, PRIOR_TEXT_LIMIT = 2000;
+
+// The earlier opinions travel as text, so cap them and keep the stage labels to the known set.
+function readPrior(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new HttpError(400, 'prior must be a list.');
+  if (raw.length > PRIOR_LIMIT) throw new HttpError(400, 'Too many earlier opinions supplied.');
+  const out = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') throw new HttpError(400, 'Each earlier opinion must be an object.');
+    const stage = STAGE_KEYS.includes(entry.stage) ? entry.stage : null;
+    const text = typeof entry.text === 'string' ? entry.text.trim() : '';
+    if (!stage || !text) throw new HttpError(400, 'Each earlier opinion needs a known stage and some text.');
+    out.push({ stage, label: STAGES[stage].label, text: text.slice(0, PRIOR_TEXT_LIMIT) });
+  }
+  return out;
+}
+
 // Which price-gate market each of the AI's outcomes belongs to. The server decides this, so a
 // browser cannot label a long correct-score price as a 1x2 price to slip past the limits.
 const MAIN_PRICE_MARKET = {
@@ -231,6 +266,12 @@ function buildMainCase(body) {
         : 'No prices were typed, so there is no market comparison and no value flags.'
     }
   };
+  // Which stage of the chain this request is, and the earlier opinions it builds on.
+  if(body.stage !== undefined && body.stage !== null){
+    if(!STAGE_KEYS.includes(body.stage)) throw new HttpError(400, 'Unknown stage.');
+    facts.stage = body.stage;
+    facts.prior_opinions = readPrior(body.prior);
+  }
   // The reader can ask about one team's five numbers specifically. The server decides what that
   // means, so a browser cannot ask for something the page does not offer.
   if(body.focus === 'home' || body.focus === 'away'){
@@ -421,12 +462,18 @@ function readKeys(env) {
 
 function requestBody(model, facts) {
   // No temperature / top_p / top_k: Gemini 4 models ignore or reject sampling parameters.
+  const lead = facts.focus
+    ? `The reader asked specifically about ${facts.focus.team}'s numbers, so lead with that team while still giving your full answer. `
+    : '';
+  const stage = facts.stage ? `${STAGES[facts.stage].instruction} ` : '';
+  const prior = facts.prior_opinions && facts.prior_opinions.length
+    ? '\n\nYour own earlier opinions on this match, in order. They are your earlier reasoning, not data, and you may disagree with them:\n'
+      + facts.prior_opinions.map(o => `--- Stage: ${o.label} ---\n${o.text}`).join('\n\n')
+    : '';
   return {
     model,
     system_instruction: agentRules.systemInstruction(),
-    input: (facts.focus
-      ? `Here is the match data. The reader asked specifically about ${facts.focus.team}'s numbers, so lead with that team while still giving your full answer. Give your own opinion as JSON.\n\n`
-      : 'Here is the match data. Give your own opinion as JSON.\n\n') + JSON.stringify(facts),
+    input: `Here is the match data. ${lead}${stage}Give your own opinion as JSON.${prior}\n\n` + JSON.stringify(facts),
     generation_config: { thinking_level: 'medium', max_output_tokens: 16384 },
     response_format: { type: 'text', mime_type: 'application/json', schema: SCHEMA },
     store: false
