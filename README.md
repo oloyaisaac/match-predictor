@@ -813,9 +813,15 @@ retired or out of quota, and the page shows which model actually answered:
 
 | Order | Model ID | Why |
 |---|---|---|
-| 1 | `gemini-4-hydrogen` | Newest general model, on the free tier, no shutdown date |
+| 1 | `gemini-3.5-flash-lite` | Fastest and cheapest, and the one the free tier actually answers with |
 | 2 | `gemini-3.8-flash` | Previous generation, on the free tier, no shutdown date |
-| 3 | `gemini-3.5-flash-lite` | Fastest and cheapest, on the free tier, no shutdown date |
+| 3 | `gemini-4-hydrogen` | Newest general model, on the free tier, no shutdown date |
+
+The order is measured, not assumed. A live probe on 2026-12-31 against the free tier returned:
+`gemini-4-hydrogen` never answered within 12 seconds, `gemini-3.8-flash` answered `503 high
+demand`, and `gemini-3.5-flash-lite` answered in 4.0 seconds. Leading with the large models meant
+a request could spend its whole budget failing before reaching one that works, so the model that
+is reliably available comes first and the larger ones are the fallback.
 
 To use a different model without changing code, set an optional `GEMINI_MODEL` environment
 variable (comma-separated IDs are tried first, then the list above). Deliberately not used:

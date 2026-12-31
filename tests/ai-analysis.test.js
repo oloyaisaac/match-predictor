@@ -1,5 +1,8 @@
 const {test,beforeEach,afterEach}=require('node:test');const assert=require('node:assert/strict');
 const handler=require('../api/ai-analysis.js');const Client=require('../ai-analyst.js');
+// The chain is ordered by what the free tier can actually serve, so tests refer to models by
+// role rather than by name: FIRST is tried first, and so on.
+const [FIRST,SECOND,THIRD]=handler.DEFAULT_MODELS;
 
 const KEY='test-key-0123456789abcdefghij';
 const input={homeTeam:'Home FC',awayTeam:'Away United',leagueHome:1.5,leagueAway:1.2,home:{n:10,scored:1.8,conceded:1.0},away:{n:10,scored:1.1,conceded:1.6}};
@@ -14,9 +17,9 @@ beforeEach(()=>{realFetch=globalThis.fetch;savedEnv={key:process.env.GEMINI_API_
 afterEach(()=>{globalThis.fetch=realFetch;delete process.env.GEMINI_API_KEY_2;delete process.env.GEMINI_API_KEY_3;for(const [name,value] of [['GEMINI_API_KEY',savedEnv.key],['GEMINI_MODEL',savedEnv.model]]){if(value===undefined)delete process.env[name];else process.env[name]=value;}});
 
 test('default model chain uses only current free-tier models, with a validated override',()=>{
-  assert.deepEqual(handler.modelChain({}),['gemini-4-hydrogen','gemini-3.8-flash','gemini-3.5-flash-lite']);
+  assert.deepEqual(handler.modelChain({}),[FIRST,SECOND,THIRD]);
   for(const m of handler.DEFAULT_MODELS)assert.doesNotMatch(m,/gemini-(1\.|2\.|3\.5-flash$|3\.7)|preview|carbon|argon/);
-  assert.deepEqual(handler.modelChain({GEMINI_MODEL:'gemini-5-neon, ../bad, gemini-3.8-flash'}),['gemini-5-neon','gemini-3.8-flash','gemini-4-hydrogen','gemini-3.5-flash-lite']);
+  assert.deepEqual(handler.modelChain({GEMINI_MODEL:'gemini-5-neon, ../bad, '+SECOND}),['gemini-5-neon',SECOND,FIRST,THIRD],'an explicit override comes first, then the rest of the chain without duplicates');
 });
 
 test('the AI is given everything on the page: the raw data and the model analysis',()=>{
@@ -36,7 +39,7 @@ test('the AI is given everything on the page: the raw data and the model analysi
   assert.match(small.value_filter,/met: no/);assert.equal(small.outcomes.some(o=>o.flagged_as_possible_value),false);
   const bare=handler.buildCase(input).facts;assert.equal(bare.raw_data.bookmaker_odds,'none supplied');assert.match(bare.statistical_model_analysis.value_filter,/No odds were supplied/);
   // and all of it reaches Google
-  const prompt=handler.requestBody('gemini-4-hydrogen',facts).input;
+  const prompt=handler.requestBody(FIRST,facts).input;
   for(const sent of ['"scored_per_match":1.8','"decimal_odds":2.1','"model_probability_pct":52.6','"expected_goals":{"home":1.71,"away":1.05}','"flagged_as_possible_value":true'])assert.equal(prompt.includes(sent),true,sent);
   // the standing rules in agent/rules/ are what actually reach the model
   const rules=require('../lib/agent-rules.js');
@@ -61,8 +64,8 @@ test('team names are reduced to safe label characters',()=>{
 });
 
 test('request follows the current Interactions API shape',()=>{
-  const body=handler.requestBody('gemini-4-hydrogen',handler.buildCase(input).facts);
-  assert.equal(body.model,'gemini-4-hydrogen');assert.equal(body.store,false);assert.equal(typeof body.system_instruction,'string');assert.match(body.input,/"scored_per_match":1.8/);
+  const body=handler.requestBody(FIRST,handler.buildCase(input).facts);
+  assert.equal(body.model,FIRST);assert.equal(body.store,false);assert.equal(typeof body.system_instruction,'string');assert.match(body.input,/"scored_per_match":1.8/);
   assert.deepEqual(body.response_format,{type:'text',mime_type:'application/json',schema:handler.SCHEMA});
   assert.equal(body.generation_config.thinking_level,'medium');assert.deepEqual(body.response_format.schema.properties.probabilities.required,handler.KEYS);assert.ok(body.response_format.schema.required.includes('model_view'));
   for(const banned of ['temperature','top_p','top_k'])assert.equal(banned in body.generation_config,false);
@@ -101,9 +104,9 @@ test('a chain stage asks its own question and carries the earlier opinions',()=>
   const body={mode:'main',homeTeam:'Mantova',awayTeam:'Palermo',league:{xg:1.35,xgot:1.30,xa:1.10,gp:1.00,dw:50,n:6},home:{xg:1.48,xgot:1.46,xa:1.03,gp:0.85,dw:51},away:{xg:2.16,xgot:2.16,xa:1.53,gp:2.17,dw:45.2},venueSplit:false};
   const teams=handler.buildCase({...body,stage:'teams'}).facts;
   assert.equal(teams.stage,'teams');assert.equal(teams.prior_opinions.length,0);
-  assert.match(handler.requestBody('gemini-4-hydrogen',teams).input,/stage 1 of 3/);
+  assert.match(handler.requestBody(FIRST,teams).input,/stage 1 of 3/);
   const odds=handler.buildCase({...body,stage:'odds',prior:[{stage:'teams',text:'Mantova look thin.'}]}).facts;
-  const input=handler.requestBody('gemini-4-hydrogen',odds).input;
+  const input=handler.requestBody(FIRST,odds).input;
   assert.match(input,/stage 2 of 3/);assert.match(input,/Mantova look thin/);
   assert.match(input,/not data/, 'the earlier opinion is labelled as reasoning, not as a fact');
   assert.equal(handler.buildCase(body).facts.stage,undefined,'no stage means one opinion about the match');
@@ -122,9 +125,9 @@ test('a team button asks about that team only',()=>{
   assert.equal(away.focus.team,'Palermo');assert.equal(away.focus.side,'away');
   assert.equal(handler.buildCase(body).facts.focus,undefined,'the floating button asks about the match');
   assert.equal(handler.buildCase({...body,focus:'../etc'}).facts.focus,undefined,'anything else is ignored');
-  assert.match(handler.requestBody('gemini-4-hydrogen',home).input,/asked specifically about Mantova's numbers/);
-  assert.match(handler.requestBody('gemini-4-hydrogen',away).input,/asked specifically about Palermo's numbers/);
-  assert.doesNotMatch(handler.requestBody('gemini-4-hydrogen',handler.buildCase(body).facts).input,/asked specifically/);
+  assert.match(handler.requestBody(FIRST,home).input,/asked specifically about Mantova's numbers/);
+  assert.match(handler.requestBody(FIRST,away).input,/asked specifically about Palermo's numbers/);
+  assert.doesNotMatch(handler.requestBody(FIRST,handler.buildCase(body).facts).input,/asked specifically/);
 });
 
 test('main predictor AI case shows the prices the visitor typed',()=>{
@@ -146,7 +149,7 @@ test('main predictor AI case shows the prices the visitor typed',()=>{
 test('returns the AI opinion with a calculated comparison against the model',async()=>{
   mockFetch(()=>reply(200,interaction(answer)));
   const r=response();await handler(post(JSON.stringify({...input,odds:[[2.1,3.4,3.5],null,null]})),r);
-  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen');assert.deepEqual(r.body.skipped,[]);assert.equal(r.body.usage.output_tokens,200);
+  assert.equal(r.code,200);assert.equal(r.body.model,FIRST);assert.deepEqual(r.body.skipped,[]);assert.equal(r.body.usage.output_tokens,200);
   assert.deepEqual(r.body.analysis,{...answer,main_prediction:{...answer.main_prediction,label:'Home win (Home FC)'}},'already-consistent percentages come back unchanged');
   assert.deepEqual(r.body.comparison.main_prediction,{outcome:'Home win',ai_pct:50,model_pct:52.6,market_pct:45.1,model_agrees:true,model_top:'Home win',ai_flag:false,risk_flags:[]});
   const c=r.body.comparison,home=c.outcomes[0],over=c.outcomes[3];
@@ -156,7 +159,7 @@ test('returns the AI opinion with a calculated comparison against the model',asy
   assert.deepEqual(c.most_likely_result,{ai:'Home win',model:'Home win'});assert.deepEqual(c.expected_goals,{ai:{home:1.55,away:0.98},model:{home:1.71,away:1.05}});
   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://generativelanguage.googleapis.com/v1beta/interactions');
   assert.equal(calls[0].options.method,'POST');assert.equal(calls[0].options.headers['x-goog-api-key'],KEY);assert.equal(calls[0].url.includes(KEY),false);
-  assert.equal(JSON.parse(calls[0].options.body).model,'gemini-4-hydrogen');assert.equal(JSON.stringify(r.body).includes(KEY),false);
+  assert.equal(JSON.parse(calls[0].options.body).model,FIRST);assert.equal(JSON.stringify(r.body).includes(KEY),false);
 });
 
 test('AI value flags use the same filter as the model, applied to the AI numbers',async()=>{
@@ -172,7 +175,7 @@ test('skips a model that is missing, over quota, cut off or malformed and uses t
   for(const first of [reply(404,{error:{code:404,message:'models/gemini-4-hydrogen is not found',status:'NOT_FOUND'}}),reply(429,{error:{message:'Quota exceeded',status:'RESOURCE_EXHAUSTED'}}),reply(200,interaction(answer,'incomplete')),reply(200,interaction('{"headline":')),reply(200,interaction({...answer,data_quality:'excellent'})),reply(200,interaction({...answer,probabilities:{...answer.probabilities,draw:40}}))]){
     handler._reset();mockFetch((url,options,n)=>n===1?first:reply(200,interaction(answer)));
     const r=response();await handler(post(input),r);
-    assert.equal(r.code,200);assert.equal(r.body.model,'gemini-3.8-flash');assert.equal(r.body.skipped.length,1);assert.equal(r.body.skipped[0].model,'gemini-4-hydrogen');assert.equal(calls.length,2);
+    assert.equal(r.code,200);assert.equal(r.body.model,SECOND);assert.equal(r.body.skipped.length,1);assert.equal(r.body.skipped[0].model,FIRST);assert.equal(calls.length,2);
   }
   // A 503 is "busy right now", so the same model is retried before falling through.
   handler._reset();mockFetch((url,options,n)=>n<=2?reply(503,'upstream unavailable'):reply(200,interaction(answer)));
@@ -181,13 +184,13 @@ test('skips a model that is missing, over quota, cut off or malformed and uses t
   // And a 503 that clears on the retry is used, rather than abandoning the model.
   handler._reset();mockFetch((url,options,n)=>n===1?reply(503,'upstream unavailable'):reply(200,interaction(answer)));
   r=response();await handler(post(input),r);
-  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen');assert.equal(calls.length,2);
+  assert.equal(r.code,200);assert.equal(r.body.model,FIRST);assert.equal(calls.length,2);
 });
 
 test('network failures and timeouts also fall through to the next model',async()=>{
   mockFetch((url,options,n)=>{if(n===1){const e=new Error('timeout');e.name='TimeoutError';throw e;}if(n===2)throw new TypeError('fetch failed');return reply(200,interaction(answer));});
   const r=response();await handler(post(input),r);
-  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-3.5-flash-lite');assert.deepEqual(r.body.skipped.map(s=>s.detail),['No answer in time.','Could not reach the Gemini API.']);
+  assert.equal(r.code,200);assert.equal(r.body.model,THIRD);assert.deepEqual(r.body.skipped.map(s=>s.detail),['No answer in time.','Could not reach the Gemini API.']);
 });
 
 test('a rejected API key stops immediately with a clear message',async()=>{
@@ -197,7 +200,7 @@ test('a rejected API key stops immediately with a clear message',async()=>{
     assert.equal(r.code,502);assert.equal(r.body.code,'key_rejected');assert.match(r.body.error,/rejected the API key/);assert.equal(calls.length,1);assert.equal(JSON.stringify(r.body).includes(KEY),false);
   }
   handler._reset();mockFetch((url,options,n)=>n===1?reply(403,{error:{message:'Model not permitted for this project',status:'PERMISSION_DENIED'}}):reply(200,interaction(answer)));
-  const r=response();await handler(post(input),r);assert.equal(r.code,200,'a 403 that is not about the key moves on to the next model');assert.equal(r.body.model,'gemini-3.8-flash');
+  const r=response();await handler(post(input),r);assert.equal(r.code,200,'a 403 that is not about the key moves on to the next model');assert.equal(r.body.model,SECOND);
 });
 
 test('reports quota exhaustion and total failure with per-model details',async()=>{
@@ -231,7 +234,7 @@ test('limits repeated AI requests from one address',async()=>{
 test('connection check asks Google about each model without generating text',async()=>{
   mockFetch(url=>url.endsWith('/models/gemini-3.8-flash')?reply(404,{error:{message:'not found',status:'NOT_FOUND'}}):reply(200,{name:'models/x'}));
   let r=response();await handler({method:'GET',headers:{'x-forwarded-for':'203.0.113.9'},query:{check:'1'}},r);
-  assert.equal(r.code,200);assert.equal(r.body.check.key_accepted,true);assert.deepEqual(r.body.check.models.map(m=>[m.model,m.available]),[['gemini-4-hydrogen',true],['gemini-3.8-flash',false],['gemini-3.5-flash-lite',true]]);
+  assert.equal(r.code,200);assert.equal(r.body.check.key_accepted,true);assert.deepEqual(r.body.check.models.map(m=>[m.model,m.available]),[[FIRST,true],[SECOND,false],[THIRD,true]]);
   assert.equal(calls.length,3);assert.ok(calls.every(c=>c.url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/')&&c.options.headers['x-goog-api-key']===KEY&&!c.options.method));
   r=response();await handler({method:'GET',headers:{'x-forwarded-for':'203.0.113.9'},query:{check:'1'}},r);assert.equal(calls.length,3,'second check is served from cache');
   handler._reset();mockFetch(()=>reply(400,{error:{message:'API key not valid. Please pass a valid API key.',status:'INVALID_ARGUMENT'}}));
@@ -263,9 +266,9 @@ test('the main prediction is set against the model and the market',async()=>{
   assert.equal(c.main_prediction.model_agrees,false);assert.equal(c.main_prediction.model_top,'Home win');assert.equal(c.main_prediction.ai_flag,true);assert.equal(c.main_prediction.market_pct,27.1);
   assert.deepEqual(c.main_prediction.risk_flags,['estimate far above market']);assert.match(Client.predictionSummary(c),/Research flags: estimate far above market/);
   // an answer whose pick contradicts its own numbers is skipped and the next model is used
-  mockFetch((url,options)=>JSON.parse(options.body).model==='gemini-4-hydrogen'?reply(200,interaction({...answer,main_prediction:{outcome:'draw',reason:'x'}})):reply(200,interaction(answer)));
+  mockFetch((url,options)=>JSON.parse(options.body).model===FIRST?reply(200,interaction({...answer,main_prediction:{outcome:'draw',reason:'x'}})):reply(200,interaction(answer)));
   const r=response();await handler(post(input),r);
-  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-3.8-flash');assert.match(r.body.skipped[0].detail,/main prediction was not the most likely/);assert.equal(r.body.analysis.main_prediction.label,'Home win (Home FC)');
+  assert.equal(r.code,200);assert.equal(r.body.model,SECOND);assert.match(r.body.skipped[0].detail,/main prediction was not the most likely/);assert.equal(r.body.analysis.main_prediction.label,'Home win (Home FC)');
   assert.deepEqual(handler.KEYS.map(k=>handler.pickLabel(k,{home_team:'Home team',away_team:'Vipers'})),['Home win','Draw','Away win (Vipers)','Over 2.5 goals','Under 2.5 goals','Both teams to score: yes','Both teams to score: no']);assert.equal(handler.pickLabel('home_win'),'Home win');
 });
 
@@ -283,10 +286,10 @@ test('a key that is out of quota is replaced by the spare key on the same model'
   process.env.GEMINI_API_KEY_2=KEY2;
   mockFetch((url,options)=>options.headers['x-goog-api-key']===KEY?reply(429,{error:{status:'RESOURCE_EXHAUSTED',message:'quota'}}):reply(200,interaction(answer)));
   const r=response();await handler(post(input),r);
-  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen','the best model is kept, not downgraded');
-  assert.deepEqual(calls.map(c=>[JSON.parse(c.options.body).model,usedKey(c)]),[['gemini-4-hydrogen',KEY],['gemini-4-hydrogen',KEY2]]);
-  assert.deepEqual(r.body.skipped,[{model:'gemini-4-hydrogen',key:1,status:429,detail:'quota'}]);
-  assert.equal(Client.describeAttempts(r.body.skipped),'gemini-4-hydrogen (key 1): 429 quota');
+  assert.equal(r.code,200);assert.equal(r.body.model,FIRST,'the best model is kept, not downgraded');
+  assert.deepEqual(calls.map(c=>[JSON.parse(c.options.body).model,usedKey(c)]),[[FIRST,KEY],[FIRST,KEY2]]);
+  assert.deepEqual(r.body.skipped,[{model:FIRST,key:1,status:429,detail:'quota'}]);
+  assert.equal(Client.describeAttempts(r.body.skipped),`${FIRST} (key 1): 429 quota`);
   assert.equal(JSON.stringify(r.body).includes(KEY),false);assert.equal(JSON.stringify(r.body).includes(KEY2),false);
 });
 
@@ -294,11 +297,11 @@ test('a rejected key is dropped for good and the other key carries on',async()=>
   process.env.GEMINI_API_KEY_2=KEY2;
   mockFetch((url,options)=>{
     if(options.headers['x-goog-api-key']===KEY)return reply(400,{error:{status:'INVALID_ARGUMENT',message:'API key not valid. Please pass a valid API key.'}});
-    return JSON.parse(options.body).model==='gemini-4-hydrogen'?reply(404,{error:{status:'NOT_FOUND',message:'model not found'}}):reply(200,interaction(answer));
+    return JSON.parse(options.body).model===FIRST?reply(404,{error:{status:'NOT_FOUND',message:'model not found'}}):reply(200,interaction(answer));
   });
   let r=response();await handler(post(input),r);
-  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-3.8-flash');
-  assert.deepEqual(calls.map(c=>[JSON.parse(c.options.body).model,usedKey(c)]),[['gemini-4-hydrogen',KEY],['gemini-4-hydrogen',KEY2],['gemini-3.8-flash',KEY2]],'the rejected key is never tried again, and a missing model is not retried on another key');
+  assert.equal(r.code,200);assert.equal(r.body.model,SECOND);
+  assert.deepEqual(calls.map(c=>[JSON.parse(c.options.body).model,usedKey(c)]),[[FIRST,KEY],[FIRST,KEY2],[SECOND,KEY2]],'the rejected key is never tried again, and a missing model is not retried on another key');
   // every key rejected: stop with a clear message
   mockFetch(()=>reply(403,{error:{status:'PERMISSION_DENIED',message:'API key was reported as leaked.'}}));
   r=response();await handler(post(input),r);
@@ -309,7 +312,7 @@ test('all keys out of quota on every model reports quota, after trying each pair
   process.env.GEMINI_API_KEY_2=KEY2;process.env.GEMINI_API_KEY_3=KEY3;
   mockFetch(()=>reply(429,{error:{status:'RESOURCE_EXHAUSTED',message:'quota'}}));
   const r=response();await handler(post(input),r);
-  assert.equal(r.code,429);assert.equal(r.body.code,'quota');assert.equal(calls.length,9);assert.deepEqual(r.body.attempts.slice(0,4).map(a=>[a.model,a.key]),[['gemini-4-hydrogen',1],['gemini-4-hydrogen',2],['gemini-4-hydrogen',3],['gemini-3.8-flash',1]]);
+  assert.equal(r.code,429);assert.equal(r.body.code,'quota');assert.equal(calls.length,9);assert.deepEqual(r.body.attempts.slice(0,4).map(a=>[a.model,a.key]),[[FIRST,1],[FIRST,2],[FIRST,3],[SECOND,1]]);
 });
 
 test('connection check reports each key separately',async()=>{
@@ -328,7 +331,7 @@ test('browser helper builds the payload and surfaces server errors',async()=>{
   assert.equal(handler.buildCase(Client.payload(detail)).facts.raw_data.bookmaker_odds.outcomes[0].decimal_odds,2,'client payload is accepted by the server');
   let seen;const ok=await Client.analyse(detail,async(url,options)=>{seen={url,options};return{ok:true,status:200,json:async()=>({model:'m',analysis:answer})}});
   assert.equal(seen.url,'/api/ai-analysis');assert.equal(seen.options.method,'POST');assert.equal(ok.model,'m');
-  await assert.rejects(Client.analyse(detail,async()=>({ok:false,status:502,json:async()=>({error:'No model answered.',code:'upstream',attempts:[{model:'gemini-4-hydrogen',status:404,detail:'not found'}]})})),e=>e.message==='No model answered.'&&e.code==='upstream'&&Client.describeAttempts(e.attempts)==='gemini-4-hydrogen: 404 not found');
+  await assert.rejects(Client.analyse(detail,async()=>({ok:false,status:502,json:async()=>({error:'No model answered.',code:'upstream',attempts:[{model:FIRST,status:404,detail:'not found'}]})})),e=>e.message==='No model answered.'&&e.code==='upstream'&&Client.describeAttempts(e.attempts)===`${FIRST}: 404 not found`);
   await assert.rejects(Client.status(async()=>({ok:false,status:404,json:async()=>{throw new Error('html')}})),/needs the Vercel deployment/);
   await assert.rejects(Client.status(async()=>{throw new TypeError('offline')}),/Could not reach/);
 });
@@ -356,7 +359,7 @@ test('stream announces each failed key before trying the next, including non-quo
   mockFetch((url,options,n)=>{
     // Call 1 is a transient 503 and is retried on the same key; the offline error on call 2 is
     // what moves to the next key.
-    if(n===3)assert.deepEqual(events.at(-1),{type:'retry',from:1,to:2,model:'gemini-4-hydrogen'});
+    if(n===3)assert.deepEqual(events.at(-1),{type:'retry',from:1,to:2,model:FIRST});
     if(n===1)return reply(503,{error:{message:'temporarily unavailable'}});
     if(n===2)throw new TypeError('offline');
     return reply(200,interaction(answer));
