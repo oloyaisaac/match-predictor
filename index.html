@@ -1804,17 +1804,40 @@ function renderAiFloat(body){
 }
 // One generation. `stage` is null for a single opinion, or 'teams' | 'odds' | 'final' for a
 // stage of the chain; `prior` carries the earlier opinions into the later ones.
+// The page is long and the modal is drawn from several places, so every lookup is guarded. A
+// missing element must never stop the request: an unguarded write here used to leave the busy
+// flag stuck on, which made every later click do nothing at all.
+function el(id){ return document.getElementById(id); }
+function setText(id, text){ const node = el(id); if(node) node.textContent = text; }
+
+const AI_TIMEOUT_MS = 120000;
+
+// One generation. `stage` is null for a single opinion, or 'teams' | 'odds' | 'final' for a
+// stage of the chain; `prior` carries the earlier opinions into the later ones.
 async function askAiStage(stage, prior){
   const payload = aiMainPayload();
   if(stage) payload.stage = stage;
   if(prior && prior.length) payload.prior = prior;
-  const response = await fetch('/api/ai-analysis', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(payload)
-  });
+  // A hung request must surface as an error, not as a spinner that never ends.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
+  let response;
+  try{
+    response = await fetch('/api/ai-analysis', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+  }catch(err){
+    if(err && err.name === 'AbortError') throw new Error('The AI took too long to answer. It may be out of quota or the service may be busy — wait a few minutes and try again.');
+    throw new Error('The AI service could not be reached. Check your connection and try again.');
+  }finally{
+    clearTimeout(timer);
+  }
   const body = await response.json().catch(() => ({}));
   if(!response.ok) throw new Error(body.error || `The AI service failed (${response.status}).`);
+  if(!body.analysis || !body.comparison) throw new Error('The AI returned an answer the page could not read.');
   return body;
 }
 
@@ -1826,50 +1849,59 @@ function opinionText(body, stageLabel){
 }
 
 function stageBox(stageLabel, body){
-  const wrap = document.getElementById('aiFloatStages');
+  const wrap = el('aiFloatStages');
+  if(!wrap) return;
+  const a = body.analysis || {};
   const box = document.createElement('div');
   box.className = 'ai-stage';
   const title = document.createElement('strong');
   title.textContent = stageLabel;
   const text = document.createElement('p');
   text.className = 'hint';
-  text.textContent = [body.analysis.headline, body.analysis.opinion].filter(Boolean).join(' ');
+  text.textContent = [a.headline, a.opinion].filter(Boolean).join(' ');
   box.append(title, text);
   wrap.append(box);
 }
 
 function setChainStatus(text){
-  const el = document.getElementById('chainStatus');
-  if(el) el.textContent = text;
+  setText('chainStatus', text);
 }
 
 async function askAiFloat(focus, stages){
   if(aiFloatBusy) return;
   if(focus === 'home' || focus === 'away') aiFloatFocus = focus;
-  const error = Predictor.validate(readValues());
-  const status = document.getElementById('aiFloatStatus');
-  if(error){ status.textContent = error; return; }
-  const label = aiFocusLabel(aiFloatFocus);
-  document.getElementById('aiFloatTitle').textContent = label ? 'AI opinion — ' + label + '\'s numbers' : 'AI opinion';
-  const stagesWrap = document.getElementById('aiFloatStages');
-  stagesWrap.replaceChildren();
-  stagesWrap.hidden = true;
-  aiFloatBusy = true;
-  for(const id of ['aiFloatRun','aiBoth','aiOdds']) document.getElementById(id).disabled = true;
-  document.getElementById('aiFloatOutput').hidden = true;
 
-  const plan = stages || [null];           // [null] = one opinion; ['teams','odds','final'] = the chain
+  const setBusy = busy => {
+    aiFloatBusy = busy;
+    for(const id of ['aiFloatRun','aiBoth','aiOdds','aiHome','aiAway']){
+      const node = el(id);
+      if(node) node.disabled = busy;
+    }
+  };
+
+  const error = Predictor.validate(readValues());
+  if(error){ setText('aiFloatStatus', error); return; }
+
+  const label = aiFocusLabel(aiFloatFocus);
+  setText('aiFloatTitle', label ? 'AI opinion — ' + label + '\'s numbers' : 'AI opinion');
+  const stagesWrap = el('aiFloatStages');
+  if(stagesWrap){ stagesWrap.replaceChildren(); stagesWrap.hidden = true; }
+  const output = el('aiFloatOutput');
+  if(output) output.hidden = true;
+
+  const plan = stages && stages.length ? stages : [null];   // [null] = one opinion; the array is the chain
   const prior = [];
   let last = null;
+  setBusy(true);
   try{
     for(let i = 0; i < plan.length; i++){
       const stage = plan[i];
       const stageLabel = stage ? STAGE_LABELS[stage] : (label ? label + '\'s numbers' : 'Whole match');
-      status.textContent = plan.length > 1
+      setText('aiFloatStatus', plan.length > 1
         ? `Stage ${i + 1} of ${plan.length}: ${stageLabel}…`
-        : `The AI is forming its own opinion… this can take a minute or two.`;
+        : 'The AI is forming its own opinion… this can take a minute or two.');
       if(plan.length > 1){
-        stagesWrap.hidden = false;
+        if(stagesWrap) stagesWrap.hidden = false;
         setChainStatus(`Running stage ${i + 1} of ${plan.length}: ${stageLabel}`);
       }
       last = await askAiStage(stage, prior);
@@ -1881,11 +1913,11 @@ async function askAiFloat(focus, stages){
     renderAiFloat(last);
     setChainStatus(plan.length > 1 ? 'All three stages are done. The final recommendation is above.' : 'The floating button runs all three stages in order.');
   }catch(err){
-    status.textContent = `The AI could not give an opinion: ${err.message}`;
-    setChainStatus('The chain stopped. The stages that finished are still shown above.');
+    setText('aiFloatStatus', `The AI could not give an opinion: ${err.message}`);
+    setChainStatus(plan.length > 1 ? 'The chain stopped. The stages that finished are still shown above.' : 'The floating button runs all three stages in order.');
   }finally{
-    aiFloatBusy = false;
-    for(const id of ['aiFloatRun','aiBoth','aiOdds']) document.getElementById(id).disabled = false;
+    // Always released, so a failure can never leave the buttons dead.
+    setBusy(false);
   }
 }
 

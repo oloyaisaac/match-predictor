@@ -616,6 +616,27 @@ async function checkModels(keys, models, fetcher, now) {
   return result;
 }
 
+// One real generation against the first working key, with a short timeout. The model check above
+// only lists models, which spends no generation quota, so it cannot tell whether an answer can
+// actually be produced. This can, and it reports the raw outcome instead of a generic failure.
+async function probeGeneration(keys, models, fetcher) {
+  const facts = {
+    match: { home_team: 'Probe home', away_team: 'Probe away' },
+    raw_data: { note: 'A one-line connection probe, not a real match.' },
+    statistical_model_analysis: {
+      method: 'None. This is a connection probe.',
+      expected_goals: { home: 1.2, away: 1.1 },
+      outcomes: OUTCOMES.map(o => ({ outcome: o, model_probability_pct: 14.3 })),
+      value_filter: 'No prices supplied.'
+    }
+  };
+  const key = keys.find(k => k.key);
+  if (!key) return { ok: false, detail: 'No API key is configured.' };
+  const started = Date.now();
+  const r = await askModel(fetcher, key.key, models[0], facts, 25000);
+  return { ok: r.ok, model: models[0], status: r.status, detail: r.detail || null, ms: Date.now() - started };
+}
+
 async function productionLimit(req, env, fetcher) {
   try { return await sharedLimit('ai', req, env, fetcher); }
   catch { throw new HttpError(503, 'Rate limiting is unavailable. Please try again later.', { code: 'rate_limit_unavailable' }); }
@@ -636,7 +657,13 @@ async function handler(req, res) {
       if (!req.query?.check || problem) return res.status(200).json(base);
       const wait = env.VERCEL ? await productionLimit(req, env, fetcher) : rateLimited(req, now);
       if (wait) { res.setHeader('Retry-After', String(wait)); throw new HttpError(429, 'Too many requests. Please wait a few minutes.'); }
-      return res.status(200).json({ ...base, check: await checkModels(keys, models, fetcher, now) });
+      const check = await checkModels(keys, models, fetcher, now);
+      // `generate=1` spends one generation and reports whether an answer can actually be made.
+      if (req.query?.generate === '1' && !problem) {
+        try { check.generation = await probeGeneration(keys, models, fetcher); }
+        catch (err) { check.generation = { ok: false, detail: err.message }; }
+      }
+      return res.status(200).json({ ...base, check });
     }
     if (req.method !== 'POST') { res.setHeader('Allow', 'GET, POST'); throw new HttpError(405, 'GET or POST requests only.'); }
     if (crossSite(req)) throw new HttpError(403, 'This endpoint only accepts requests from its own site.');

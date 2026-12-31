@@ -37,6 +37,7 @@ function page({ reply }) {
   const calls = [];
   const context = vm.createContext({
     document,
+    AbortController, setTimeout, clearTimeout,
     fetch: async (url, options) => {
       if (options === undefined) return { ok: true, json: async () => ({ configured: true }) };
       calls.push({ url, body: JSON.parse(options.body) });
@@ -114,6 +115,20 @@ test('a failure in a middle stage stops the chain and says so', async () => {
   assert.equal(app.calls.length, 2, 'the final stage is never sent');
   assert.match(app.elements.aiFloatStatus.textContent, /All models failed/);
   assert.match(app.elements.chainStatus.textContent, /stopped/);
+});
+
+test('a missing element cannot leave the buttons dead', async () => {
+  // The bug this guards: an unguarded DOM write threw before the busy flag was released, so
+  // every later click returned immediately and the reader saw nothing at all.
+  const app = page({ reply: () => ok(opinion('Over 2.5 goals', 'Goals look likely.')) });
+  delete app.elements.aiFloatStages;
+  delete app.elements.aiBoth;
+  await app.run('askAiFloat(null, ["teams", "odds", "final"])');
+  assert.equal(app.calls.length, 3, 'the chain still runs');
+  assert.equal(app.run('aiFloatBusy'), false, 'the busy flag is released');
+  // And a second run still works, which is what the reader does after a failure.
+  await app.run('askAiFloat(null, ["teams"])');
+  assert.equal(app.calls.length, 4);
 });
 
 test('the stages that finished are still shown when a later one fails', async () => {
