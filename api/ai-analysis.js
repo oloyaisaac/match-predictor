@@ -231,6 +231,15 @@ function buildMainCase(body) {
         : 'No prices were typed, so there is no market comparison and no value flags.'
     }
   };
+  // The reader can ask about one team's five numbers specifically. The server decides what that
+  // means, so a browser cannot ask for something the page does not offer.
+  if(body.focus === 'home' || body.focus === 'away'){
+    facts.focus = {
+      team: facts.match[body.focus === 'home' ? 'home_team' : 'away_team'],
+      side: body.focus,
+      note: 'The reader pressed the AI button under this team\'s five inputs. Spend most of the reasoning on this team\'s attack, defence and data quality, and say plainly how much its numbers can be trusted.'
+    };
+  }
   return {
     facts,
     model: {
@@ -415,7 +424,9 @@ function requestBody(model, facts) {
   return {
     model,
     system_instruction: agentRules.systemInstruction(),
-    input: 'Here is the match data. Give your own opinion as JSON.\n\n' + JSON.stringify(facts),
+    input: (facts.focus
+      ? `Here is the match data. The reader asked specifically about ${facts.focus.team}'s numbers, so lead with that team while still giving your full answer. Give your own opinion as JSON.\n\n`
+      : 'Here is the match data. Give your own opinion as JSON.\n\n') + JSON.stringify(facts),
     generation_config: { thinking_level: 'medium', max_output_tokens: 16384 },
     response_format: { type: 'text', mime_type: 'application/json', schema: SCHEMA },
     store: false

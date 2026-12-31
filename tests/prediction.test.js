@@ -48,6 +48,12 @@ test('main page has a floating AI button wired to the main-input AI endpoint', (
   assert.match(html, /\.experiment-menu\{position:fixed;right:\d+px;top:\d+px;/);
   // The AI is told the prices typed into the price gate.
   assert.match(html, /prices: aiTypedPrices\(\)/);
+  // One button under each team's five inputs, wired to the focused request.
+  assert.match(html, /id="aiHome"[^>]*data-side="home"/);
+  assert.match(html, /id="aiAway"[^>]*data-side="away"/);
+  assert.match(html, /focus: aiFloatFocus/);
+  assert.match(html, /refreshAiTeamLabels\(\)/);
+  assert.match(html, /\.ai-team\{/);
 });
 
 test('default prediction is finite and probabilities sum to 100%', () => {

@@ -178,6 +178,12 @@
   table.report td.name, table.report th.name{text-align:left;}
   table.report tr.explained td{color:var(--muted);}
 
+  /* Ask-the-AI button under each team's five inputs. */
+  .team-ai{margin-top:12px}
+  .ai-team{width:100%;background:#25d366;color:#fff;border:0;border-radius:10px;padding:10px 12px;font-size:.95rem;font-weight:600;cursor:pointer}
+  .ai-team:hover{background:#1ebe5d}
+  .ai-team:disabled{opacity:.6;cursor:default}
+
   /* Floats on the right, directly under the research menu, and never scrolls away. */
   .ai-float{position:fixed;right:12px;top:64px;width:56px;height:56px;border-radius:50%;border:0;background:#25d366;color:#fff;font-size:26px;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:1000;display:flex;align-items:center;justify-content:center;}
   .ai-float:hover{background:#1ebe5d;}
@@ -251,6 +257,9 @@
           <span class="mini" id="h_paste_status"></span>
         </div>
       </details>
+      <div class="team-ai">
+        <button type="button" class="ai-team" id="aiHome" data-side="home">🤖 Ask the AI about the home side</button>
+      </div>
     </div>
 
     <!-- AWAY TEAM -->
@@ -290,6 +299,9 @@
           <span class="mini" id="a_paste_status"></span>
         </div>
       </details>
+      <div class="team-ai">
+        <button type="button" class="ai-team" id="aiAway" data-side="away">🤖 Ask the AI about the away side</button>
+      </div>
     </div>
   </div>
 
@@ -1670,6 +1682,8 @@ function resetDefaults(){
 
 document.querySelectorAll("input").forEach(el=>el.addEventListener("input",calc));
 document.querySelectorAll('input[type="checkbox"]').forEach(el=>el.addEventListener('change',calc));
+for(const id of ['h_name','a_name']) document.getElementById(id).addEventListener('input', refreshAiTeamLabels);
+refreshAiTeamLabels();
 calc();
 // The vm-based tests run this script without a network, so wiring the saved list waits for
 // a real browser.
@@ -1681,6 +1695,20 @@ if(typeof fetch === 'function' && typeof localStorage !== 'undefined' && documen
 // The AI uses the same Gemini service as the strategy page, but this button sends the main
 // xG inputs (mode: 'main'). It is a second opinion, not a betting recommendation.
 let aiFloatBusy = false;
+let aiFloatFocus = null;   // 'home', 'away' or null — which team's numbers the reader asked about
+function aiFocusLabel(focus){
+  if(focus === 'home') return document.getElementById('h_name').value || 'the home side';
+  if(focus === 'away') return document.getElementById('a_name').value || 'the away side';
+  return '';
+}
+// Keeps each team's button label in step with the name typed above it.
+function refreshAiTeamLabels(){
+  const home = document.getElementById('h_name').value || 'the home side';
+  const away = document.getElementById('a_name').value || 'the away side';
+  const h = document.getElementById('aiHome'), a = document.getElementById('aiAway');
+  if(h) h.textContent = '🤖 Ask the AI about ' + home + '\'s numbers';
+  if(a) a.textContent = '🤖 Ask the AI about ' + away + '\'s numbers';
+}
 function aiMainPayload(){
   const v = readValues();
   return {
@@ -1691,7 +1719,8 @@ function aiMainPayload(){
     home: { xg: v.h_xg, xgot: v.h_xgot, xa: v.h_xa, gp: v.h_gp, dw: v.h_dw },
     away: { xg: v.a_xg, xgot: v.a_xgot, xa: v.a_xa, gp: v.a_gp, dw: v.a_dw },
     venueSplit: v.venueSplit,
-    prices: aiTypedPrices()
+    prices: aiTypedPrices(),
+    focus: aiFloatFocus
   };
 }
 // The prices typed into the price gate, sent so the AI can see them. Only outcomes the AI
@@ -1756,15 +1785,20 @@ function renderAiFloat(body){
   document.getElementById('aiFloatOutput').hidden = false;
   document.getElementById('aiFloatStatus').textContent = 'The AI’s opinion is ready. It is one view to weigh against the model, not a replacement for it.';
 }
-async function askAiFloat(){
+async function askAiFloat(focus){
+  if(focus === 'home' || focus === 'away') aiFloatFocus = focus;
   if(aiFloatBusy) return;
   const error = Predictor.validate(readValues());
   const status = document.getElementById('aiFloatStatus');
   if(error){ status.textContent = error; return; }
+  const label = aiFocusLabel(aiFloatFocus);
+  document.getElementById('aiFloatTitle').textContent = label ? 'AI opinion — ' + label + '\'s numbers' : 'AI opinion';
   aiFloatBusy = true;
   document.getElementById('aiFloatRun').disabled = true;
   document.getElementById('aiFloatOutput').hidden = true;
-  status.textContent = 'The AI is forming its own opinion… this can take a minute or two.';
+  status.textContent = label
+    ? `The AI is studying ${label}\`s five numbers… this can take a minute or two.`
+    : 'The AI is forming its own opinion… this can take a minute or two.';
   try{
     const response = await fetch('/api/ai-analysis', {
       method: 'POST',
@@ -1784,10 +1818,16 @@ async function askAiFloat(){
 const aiFloat = document.getElementById('aiFloat');
 if(aiFloat){
   const overlay = document.getElementById('aiFloatOverlay');
-  aiFloat.addEventListener('click', () => { overlay.hidden = false; askAiFloat(); });
-  document.getElementById('aiFloatClose').addEventListener('click', () => { overlay.hidden = true; });
-  document.getElementById('aiFloatRun').addEventListener('click', askAiFloat);
-  overlay.addEventListener('click', event => { if(event.target === overlay) overlay.hidden = true; });
+  const open = focus => { aiFloatFocus = focus; overlay.hidden = false; askAiFloat(focus); };
+  const close = () => { overlay.hidden = true; aiFloatFocus = null; };
+  aiFloat.addEventListener('click', () => open(null));
+  for(const [id, side] of [['aiHome', 'home'], ['aiAway', 'away']]){
+    const button = document.getElementById(id);
+    if(button) button.addEventListener('click', () => open(side));
+  }
+  document.getElementById('aiFloatClose').addEventListener('click', close);
+  document.getElementById('aiFloatRun').addEventListener('click', () => askAiFloat());
+  overlay.addEventListener('click', event => { if(event.target === overlay) close(); });
   if(typeof fetch === 'function'){
     fetch('/api/ai-analysis').then(r => r.json()).then(body => {
       if(body.configured === false){
