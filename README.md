@@ -601,7 +601,7 @@ no test framework, no dependencies:
 npm test          # or: node --test
 ```
 
-175 tests across twenty-three files. The page-level ones load `index.html` and check what
+176 tests across twenty-three files. The page-level ones load `index.html` and check what
 it draws: the default prediction sums to 100%, invalid inputs hide the results and
 recover, the scoreline tails are included, team names are escaped, negative
 goals-prevented values still produce valid bars, the defensive index responds in
@@ -778,6 +778,22 @@ before and the AI buttons stay disabled.
 - **Limits:** requests from other websites are refused, input is validated, and each
   address is limited to 8 AI opinions per 10 minutes per server instance. That slows abuse;
   Google's per-project quota is the hard limit.
+
+### Checking that it actually works
+
+`GET /api/ai-analysis` reports whether a key is configured. Adding `?check=1` asks Google which
+models each key can see — that spends **no** generation quota, so it proves the key and the model
+names are right, but not that an answer can be produced. Adding `&generate=1` spends one tiny
+generation and reports the raw outcome:
+
+```bash
+curl 'https://olo-match-predictor.vercel.app/api/ai-analysis?check=1&generate=1'
+```
+
+Read `check.generation`: `ok: true` means the whole path works. `ok: false` with a status and a
+detail is the actual Google error — a quota message, a rejected key, or a model that stopped
+early. That is the difference between "the connection is fine" and "the connection is fine but
+Google will not answer".
 
 ### Setting it up
 
