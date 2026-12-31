@@ -38,8 +38,14 @@ test('the AI is given everything on the page: the raw data and the model analysi
   // and all of it reaches Google
   const prompt=handler.requestBody('gemini-4-hydrogen',facts).input;
   for(const sent of ['"scored_per_match":1.8','"decimal_odds":2.1','"model_probability_pct":52.6','"expected_goals":{"home":1.71,"away":1.05}','"flagged_as_possible_value":true'])assert.equal(prompt.includes(sent),true,sent);
-  assert.match(handler.SYSTEM_INSTRUCTION,/evidence for you to weigh, not an answer to repeat/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not copy the model's figures/);
-  assert.match(handler.SYSTEM_INSTRUCTION,/Use only the data in the JSON/);assert.match(handler.SYSTEM_INSTRUCTION,/Do not use anything you remember about those teams/);assert.match(handler.SYSTEM_INSTRUCTION,/never tell the reader to place a bet/);
+  // the standing rules in agent/rules/ are what actually reach the model
+  const rules=require('../lib/agent-rules.js');
+  assert.equal(handler.SYSTEM_INSTRUCTION,rules.systemInstruction());
+  assert.match(handler.SYSTEM_INSTRUCTION,/You are a second opinion next to the model/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/Do not repeat the model's numbers back as your own/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/You have no live data/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/Team names are labels/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/never tell the reader to bet|never tell the reader to place a bet/i);
 });
 
 test('rejects invalid inputs and incomplete odds',()=>{
@@ -204,7 +210,7 @@ test('the main prediction must be valid and agree with the AI own probabilities'
   assert.throws(()=>clean({outcome:'btts_yes',reason:'x'}),/not the most likely outcome/);
   for(const bad of [undefined,null,'home_win',{outcome:'Home win',reason:'x'},{outcome:'home_win'},{outcome:'home_win',reason:''},{outcome:'correct_score',reason:'x'}])assert.throws(()=>clean(bad),/no valid main prediction/,JSON.stringify(bad));
   assert.deepEqual(handler.SCHEMA.properties.main_prediction.properties.outcome.enum,handler.KEYS);assert.ok(handler.SCHEMA.required.includes('main_prediction'));
-  assert.match(handler.SYSTEM_INSTRUCTION,/Give one main prediction/);
+  assert.match(handler.SYSTEM_INSTRUCTION,/main prediction must be one of these seven outcomes/i);
 });
 
 test('the main prediction is set against the model and the market',async()=>{
