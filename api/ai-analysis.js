@@ -534,7 +534,13 @@ async function analyse(facts, { keys, models, fetcher, now = Date.now, onProgres
       if (remaining < 4000) break;
       const k = usable[i];
       // Reserve time for the remaining keys, including after a slow timeout.
-      const r = await askModel(fetcher, k.key, model, facts, Math.min(ATTEMPT_TIMEOUT_MS, Math.floor(remaining / (usable.length - i))));
+      let r = await askModel(fetcher, k.key, model, facts, Math.min(ATTEMPT_TIMEOUT_MS, Math.floor(remaining / (usable.length - i))));
+      // A 503 is Google saying "busy right now", not "this key or model is broken". Retrying the
+      // same pair briefly is what turns a transient spike into a successful answer.
+      for (let attempt = 0; r.status === 503 && attempt < 2 && deadline - now() >= 4000; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        r = await askModel(fetcher, k.key, model, facts, Math.min(ATTEMPT_TIMEOUT_MS, Math.floor((deadline - now()) / (usable.length - i))));
+      }
       if (r.ok) return { model, key: k.slot, analysis: r.analysis, usage: r.usage, attempts };
       attempts.push(many ? { model, key: k.slot, status: r.status, detail: r.detail } : { model, status: r.status, detail: r.detail });
       if (r.keyRejected) {
@@ -549,7 +555,12 @@ async function analyse(facts, { keys, models, fetcher, now = Date.now, onProgres
     }
   }
   const allQuota = attempts.length > 0 && attempts.every(a => a.status === 429);
-  throw new HttpError(allQuota ? 429 : 502, allQuota ? 'The Gemini API quota is used up for now. Try again later.' : 'No Gemini model returned a usable answer. See the attempts for details.', { code: allQuota ? 'quota' : 'upstream', attempts });
+  const allBusy = attempts.length > 0 && attempts.every(a => a.status === 503);
+  throw new HttpError(allQuota ? 429 : 502,
+    allQuota ? 'The Gemini API quota is used up for now. Try again later.'
+      : allBusy ? 'Google’s models are busy right now (503). This is on Google’s side, not yours, and it usually clears within a few minutes — please try again shortly.'
+      : 'No Gemini model returned a usable answer. See the attempts for details.',
+    { code: allQuota ? 'quota' : allBusy ? 'busy' : 'upstream', attempts });
 }
 
 // Best-effort limiter. Each warm server instance counts separately, so this slows abuse
@@ -632,9 +643,14 @@ async function probeGeneration(keys, models, fetcher) {
   };
   const key = keys.find(k => k.key);
   if (!key) return { ok: false, detail: 'No API key is configured.' };
-  const started = Date.now();
-  const r = await askModel(fetcher, key.key, models[0], facts, 25000);
-  return { ok: r.ok, model: models[0], status: r.status, detail: r.detail || null, ms: Date.now() - started };
+  // Every model, because one model being busy says nothing about the others.
+  const results = [];
+  for (const model of models) {
+    const started = Date.now();
+    const r = await askModel(fetcher, key.key, model, facts, 12000);
+    results.push({ model, ok: r.ok, status: r.status, detail: r.detail || null, ms: Date.now() - started });
+  }
+  return { ok: results.some(r => r.ok), attempts: results };
 }
 
 async function productionLimit(req, env, fetcher) {

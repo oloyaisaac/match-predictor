@@ -169,11 +169,19 @@ test('AI value flags use the same filter as the model, applied to the AI numbers
 });
 
 test('skips a model that is missing, over quota, cut off or malformed and uses the next',async()=>{
-  for(const first of [reply(404,{error:{code:404,message:'models/gemini-4-hydrogen is not found',status:'NOT_FOUND'}}),reply(429,{error:{message:'Quota exceeded',status:'RESOURCE_EXHAUSTED'}}),reply(200,interaction(answer,'incomplete')),reply(200,interaction('{"headline":')),reply(200,interaction({...answer,data_quality:'excellent'})),reply(200,interaction({...answer,probabilities:{...answer.probabilities,draw:40}})),reply(503,'upstream unavailable')]){
+  for(const first of [reply(404,{error:{code:404,message:'models/gemini-4-hydrogen is not found',status:'NOT_FOUND'}}),reply(429,{error:{message:'Quota exceeded',status:'RESOURCE_EXHAUSTED'}}),reply(200,interaction(answer,'incomplete')),reply(200,interaction('{"headline":')),reply(200,interaction({...answer,data_quality:'excellent'})),reply(200,interaction({...answer,probabilities:{...answer.probabilities,draw:40}}))]){
     handler._reset();mockFetch((url,options,n)=>n===1?first:reply(200,interaction(answer)));
     const r=response();await handler(post(input),r);
     assert.equal(r.code,200);assert.equal(r.body.model,'gemini-3.8-flash');assert.equal(r.body.skipped.length,1);assert.equal(r.body.skipped[0].model,'gemini-4-hydrogen');assert.equal(calls.length,2);
   }
+  // A 503 is "busy right now", so the same model is retried before falling through.
+  handler._reset();mockFetch((url,options,n)=>n<=2?reply(503,'upstream unavailable'):reply(200,interaction(answer)));
+  let r=response();await handler(post(input),r);
+  assert.equal(r.code,200);assert.equal(calls.length,3,'two attempts on the busy model, then the next one');
+  // And a 503 that clears on the retry is used, rather than abandoning the model.
+  handler._reset();mockFetch((url,options,n)=>n===1?reply(503,'upstream unavailable'):reply(200,interaction(answer)));
+  r=response();await handler(post(input),r);
+  assert.equal(r.code,200);assert.equal(r.body.model,'gemini-4-hydrogen');assert.equal(calls.length,2);
 });
 
 test('network failures and timeouts also fall through to the next model',async()=>{
@@ -346,17 +354,19 @@ test('stream announces each failed key before trying the next, including non-quo
   process.env.GEMINI_API_KEY_2=KEY2;process.env.GEMINI_API_KEY_3=KEY3;
   const events=[];const r=response();r.write=chunk=>{events.push(JSON.parse(chunk));};r.end=()=>{r.ended=true;};
   mockFetch((url,options,n)=>{
-    if(n===2)assert.deepEqual(events.at(-1),{type:'retry',from:1,to:2,model:'gemini-4-hydrogen'});
-    if(n===3)assert.deepEqual(events.at(-1),{type:'retry',from:2,to:3,model:'gemini-4-hydrogen'});
+    // Call 1 is a transient 503 and is retried on the same key; the offline error on call 2 is
+    // what moves to the next key.
+    if(n===3)assert.deepEqual(events.at(-1),{type:'retry',from:1,to:2,model:'gemini-4-hydrogen'});
     if(n===1)return reply(503,{error:{message:'temporarily unavailable'}});
     if(n===2)throw new TypeError('offline');
     return reply(200,interaction(answer));
   });
   await handler(post(input,{accept:'application/x-ndjson'}),r);
   assert.equal(r.ended,true);assert.match(r.headers['Content-Type'],/application\/x-ndjson/);
-  assert.deepEqual(calls.map(usedKey),[KEY,KEY2,KEY3]);
-  assert.deepEqual(events.map(e=>e.type),['started','retry','retry','result']);
-  assert.equal(events.at(-1).data.skipped.length,2);
+  assert.deepEqual(calls.map(usedKey),[KEY,KEY,KEY2]);
+  // One key switch, so one retry announcement: the 503 was retried on the same key first.
+  assert.deepEqual(events.map(e=>e.type),['started','retry','result']);
+  assert.equal(events.at(-1).data.skipped.length,1);
   assert.ok(![KEY,KEY2,KEY3].some(key=>JSON.stringify(events).includes(key)));
 });
 
